@@ -530,8 +530,19 @@ function ComposeScreen() {
 
   const speak = (message, onDone) => {
     if (!message || !message.trim()) return;
+
+    // Play the visual lip-sync immediately so the character always reacts,
+    // even on browsers/devices where audio playback silently fails.
+    setRecording(true);
+    const estimatedMs = Math.min(6000, Math.max(1400, message.length * 70));
+    const stopVisual = setTimeout(() => setRecording(false), estimatedMs);
+
     if (!("speechSynthesis" in window)) {
-      alert("المتصفح ما يدعم النطق الصوتي (Speech Synthesis)");
+      setTimeout(() => {
+        clearTimeout(stopVisual);
+        setRecording(false);
+        if (onDone) onDone();
+      }, estimatedMs);
       return;
     }
 
@@ -544,18 +555,19 @@ function ComposeScreen() {
         utterance.voice = arabicVoice;
         utterance.lang = arabicVoice.lang;
       } else {
-        // No Arabic voice installed on this device — fall back to
-        // whatever default voice the browser has so something is audible.
         utterance.lang = "en-US";
       }
       utterance.rate = 1;
-      utterance.onstart = () => setRecording(true);
+      utterance.onstart = () => {
+        clearTimeout(stopVisual);
+        setRecording(true);
+      };
       utterance.onend = () => {
+        clearTimeout(stopVisual);
         setRecording(false);
         if (onDone) onDone();
       };
       utterance.onerror = (e) => {
-        setRecording(false);
         console.error("Speech error:", e);
       };
       window.speechSynthesis.speak(utterance);
@@ -563,7 +575,6 @@ function ComposeScreen() {
 
     const voices = window.speechSynthesis.getVoices();
     if (voices.length === 0) {
-      // Voices load asynchronously on some browsers — wait for them once.
       window.speechSynthesis.onvoiceschanged = () => {
         window.speechSynthesis.onvoiceschanged = null;
         doSpeak();
