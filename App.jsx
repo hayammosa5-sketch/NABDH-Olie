@@ -534,17 +534,43 @@ function ComposeScreen() {
       alert("المتصفح ما يدعم النطق الصوتي (Speech Synthesis)");
       return;
     }
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(message);
-    utterance.lang = "ar-SA";
-    utterance.rate = 1;
-    utterance.onstart = () => setRecording(true);
-    utterance.onend = () => {
-      setRecording(false);
-      if (onDone) onDone();
+
+    const doSpeak = () => {
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(message);
+      const voices = window.speechSynthesis.getVoices();
+      const arabicVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith("ar"));
+      if (arabicVoice) {
+        utterance.voice = arabicVoice;
+        utterance.lang = arabicVoice.lang;
+      } else {
+        // No Arabic voice installed on this device — fall back to
+        // whatever default voice the browser has so something is audible.
+        utterance.lang = "en-US";
+      }
+      utterance.rate = 1;
+      utterance.onstart = () => setRecording(true);
+      utterance.onend = () => {
+        setRecording(false);
+        if (onDone) onDone();
+      };
+      utterance.onerror = (e) => {
+        setRecording(false);
+        console.error("Speech error:", e);
+      };
+      window.speechSynthesis.speak(utterance);
     };
-    utterance.onerror = () => setRecording(false);
-    window.speechSynthesis.speak(utterance);
+
+    const voices = window.speechSynthesis.getVoices();
+    if (voices.length === 0) {
+      // Voices load asynchronously on some browsers — wait for them once.
+      window.speechSynthesis.onvoiceschanged = () => {
+        window.speechSynthesis.onvoiceschanged = null;
+        doSpeak();
+      };
+    } else {
+      doSpeak();
+    }
   };
 
   const handleMicClick = () => {
