@@ -524,8 +524,46 @@ function ChatScreen() {
 function ComposeScreen() {
   const [recording, setRecording] = useState(false);
   const [text, setText] = useState("");
+  const [sent, setSent] = useState(false);
   const mood = detectMood(text);
   const style = MOOD_STYLES[mood];
+
+  const speak = (message, onDone) => {
+    if (!message || !message.trim()) return;
+    if (!("speechSynthesis" in window)) {
+      alert("المتصفح ما يدعم النطق الصوتي (Speech Synthesis)");
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(message);
+    utterance.lang = "ar-SA";
+    utterance.rate = 1;
+    utterance.onstart = () => setRecording(true);
+    utterance.onend = () => {
+      setRecording(false);
+      if (onDone) onDone();
+    };
+    utterance.onerror = () => setRecording(false);
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const handleMicClick = () => {
+    if (recording) {
+      window.speechSynthesis.cancel();
+      setRecording(false);
+    } else {
+      speak(text || "هلا، أنا أولي، جاهز أحچي رسالتك");
+    }
+  };
+
+  const handleSend = () => {
+    if (!text.trim()) return;
+    speak(text, () => {
+      setSent(true);
+      setText("");
+      setTimeout(() => setSent(false), 1600);
+    });
+  };
 
   return (
     <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
@@ -538,7 +576,7 @@ function ComposeScreen() {
       <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14, padding: 20 }}>
         <SpiritFace size={92} mood={mood} speaking={recording} />
         <div style={{ fontFamily: "Nunito, sans-serif", fontSize: 12, color: TOKENS.inkSoft }}>
-          {recording ? "Speaking your message…" : "This is how your character will speak"}
+          {sent ? "تم الإرسال ✓" : recording ? "Speaking your message…" : "This is how your character will speak"}
         </div>
 
         <div
@@ -581,7 +619,7 @@ function ComposeScreen() {
             }}
           />
           <button
-            onClick={() => setRecording((r) => !r)}
+            onClick={handleMicClick}
             style={{
               width: 38,
               height: 38,
@@ -600,6 +638,7 @@ function ComposeScreen() {
             <Mic size={16} color="#fff" />
           </button>
           <button
+            onClick={handleSend}
             style={{
               width: 38,
               height: 38,
@@ -611,6 +650,7 @@ function ComposeScreen() {
               justifyContent: "center",
               cursor: "pointer",
               flexShrink: 0,
+              opacity: text.trim() ? 1 : 0.5,
             }}
           >
             <Send size={15} color="#fff" />
