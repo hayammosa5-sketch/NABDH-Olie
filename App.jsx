@@ -52,15 +52,18 @@ const MOOD_STYLES = {
   calm: { hue: TOKENS.sky, eyeDy: -5, mouthDy: 4, lift: 0, labelAr: "هادئ", emoji: "😌" },
   excited: { hue: TOKENS.ember, eyeDy: -9, mouthDy: 7, lift: 3, labelAr: "متحمس", emoji: "🤩" },
   sad: { hue: TOKENS.lavender, eyeDy: 5, mouthDy: -5, lift: -1.5, labelAr: "حزين", emoji: "😔" },
+  angry: { hue: TOKENS.emberDeep, eyeDy: 2, mouthDy: -6, lift: -2.5, labelAr: "غاضب", emoji: "😠" },
 };
 
 const SAD_HINTS = ["حزين", "زعلان", "تعبان", "تعبت", "متضايق", "وحيد", "أسفة", "آسف", "😢", "💔", "😞"];
+const ANGRY_HINTS = ["غاضب", "عصبي", "مستفز", "زعلت مني", "طفشان", "مو راضي", "😠", "😡", "🤬"];
 const EXCITED_HINTS = ["!", "يجنن", "رهيب", "حماس", "🔥", "😍", "واو", "ماشاء الله"];
 const HAPPY_HINTS = ["حلو", "سعيد", "فرحان", "😊", "🌾", "الحمدلله", "يعطيك العافية"];
 
 function detectMood(text) {
   const t = (text || "").trim();
   if (!t) return "calm";
+  if (ANGRY_HINTS.some((w) => t.includes(w))) return "angry";
   if (SAD_HINTS.some((w) => t.includes(w))) return "sad";
   if (EXCITED_HINTS.some((w) => t.includes(w))) return "excited";
   if (HAPPY_HINTS.some((w) => t.includes(w))) return "happy";
@@ -126,26 +129,66 @@ function SpiritFace({ mood = "calm", speaking = false, size = 64, hue }) {
           </linearGradient>
         </defs>
 
-        {/* relaxed arms, resting naturally at the sides — clear of the head/ears */}
-        <g stroke="none">
-          <rect x="13" y="76" width="13" height="40" rx="6.5" fill={`url(#body-${resolvedHue})`} transform="rotate(-7 19.5 96)" />
-          <circle cx="18" cy="115" r="8.5" fill="#2A2A2E" />
-          <rect x="74" y="76" width="13" height="40" rx="6.5" fill={`url(#body-${resolvedHue})`} transform="rotate(7 80.5 96)" />
-          <circle cx="82" cy="115" r="8.5" fill="#2A2A2E" />
+        {/* arms — fold inward across the chest when angry, otherwise relaxed at the sides */}
+        <g
+          stroke="none"
+          style={{
+            transformBox: "fill-box",
+            transformOrigin: "50% 50%",
+          }}
+        >
+          <rect
+            x="13"
+            y="76"
+            width="13"
+            height="40"
+            rx="6.5"
+            fill={`url(#body-${resolvedHue})`}
+            transform={mood === "angry" ? "rotate(50 19.5 96)" : "rotate(-7 19.5 96)"}
+            style={{ transition: "transform 0.35s ease" }}
+          />
+          <circle cx={mood === "angry" ? 46 : 18} cy={mood === "angry" ? 88 : 115} r="8.5" fill="#2A2A2E" style={{ transition: "cx 0.35s ease, cy 0.35s ease" }} />
+          <rect
+            x="74"
+            y="76"
+            width="13"
+            height="40"
+            rx="6.5"
+            fill={`url(#body-${resolvedHue})`}
+            transform={mood === "angry" ? "rotate(-50 80.5 96)" : "rotate(7 80.5 96)"}
+            style={{ transition: "transform 0.35s ease" }}
+          />
+          <circle cx={mood === "angry" ? 54 : 82} cy={mood === "angry" ? 88 : 115} r="8.5" fill="#2A2A2E" style={{ transition: "cx 0.35s ease, cy 0.35s ease" }} />
         </g>
 
-        {/* legs */}
+        {/* legs — right leg stomps repeatedly while angry */}
         <rect x="30" y="118" width="16" height="30" rx="6" fill={`url(#body-${resolvedHue})`} />
-        <rect x="54" y="118" width="16" height="30" rx="6" fill={`url(#body-${resolvedHue})`} />
+        <g style={{ animation: mood === "angry" ? "stompLeg 0.5s ease-in-out infinite" : "none", transformBox: "fill-box", transformOrigin: "50% 0%" }}>
+          <rect x="54" y="118" width="16" height="30" rx="6" fill={`url(#body-${resolvedHue})`} />
+          <rect x="52" y="132" width="20" height="8" rx="4" fill="#2A2A2E" />
+          <ellipse cx="62" cy="150" rx="11" ry="6" fill="#E8935C" />
+        </g>
         <rect x="28" y="132" width="20" height="8" rx="4" fill="#2A2A2E" />
-        <rect x="52" y="132" width="20" height="8" rx="4" fill="#2A2A2E" />
         <ellipse cx="38" cy="150" rx="11" ry="6" fill="#E8935C" />
-        <ellipse cx="62" cy="150" rx="11" ry="6" fill="#E8935C" />
 
         {/* torso */}
         <rect x="24" y="70" width="52" height="52" rx="22" fill={`url(#body-${resolvedHue})`} stroke="#C97F2A" strokeOpacity="0.2" strokeWidth="1.2" />
         <path d="M36 92 h10 l4 6 h8" stroke="#C97F2A" strokeOpacity="0.4" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round" />
 
+        {/* head group — tilts and sways when sad, nods gently when happy */}
+        <g
+          style={{
+            transformBox: "fill-box",
+            transformOrigin: "50% 100%",
+            animation:
+              mood === "sad"
+                ? "headTiltSway 1.8s ease-in-out infinite"
+                : mood === "happy"
+                ? "headNod 0.9s ease-in-out infinite"
+                : "none",
+            transition: "transform 0.3s ease",
+          }}
+        >
         {/* antenna — droops slightly for a sad mood */}
         <line
           x1="50"
@@ -215,6 +258,7 @@ function SpiritFace({ mood = "calm", speaking = false, size = 64, hue }) {
           fill="#EAF9FB"
           opacity={speaking ? 0.9 : 0}
         />
+        </g>
       </svg>
     </div>
   );
@@ -891,6 +935,18 @@ export default function NabdhApp() {
         @keyframes alertPulse {
           0%, 100% { box-shadow: 0 0 0 0 rgba(232,147,92,0.35); }
           50% { box-shadow: 0 0 0 8px rgba(232,147,92,0); }
+        }
+        @keyframes stompLeg {
+          0%, 100% { transform: translateY(0); }
+          50% { transform: translateY(3px); }
+        }
+        @keyframes headNod {
+          0%, 100% { transform: rotate(0deg) translateY(0); }
+          50% { transform: rotate(3deg) translateY(2px); }
+        }
+        @keyframes headTiltSway {
+          0%, 100% { transform: rotate(-7deg); }
+          50% { transform: rotate(-11deg); }
         }
       `}</style>
 
