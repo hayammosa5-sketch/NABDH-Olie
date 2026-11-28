@@ -419,7 +419,21 @@ const MESSAGES = [
 
 function ChatScreen() {
   const [playingId, setPlayingId] = useState(3);
-
+  const [moods, setMoods] = useState({});
+  useEffect(() => {
+    MESSAGES.filter((m) => m.from === "them").forEach(async (m) => {
+      try {
+        const r = await fetch("/api/agent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: m.text, mode: "mood" }),
+        });
+        if (!r.ok) return;
+        const d = await r.json();
+        setMoods((prev) => ({ ...prev, [m.id]: d.mood }));
+      } catch (e) {}
+    });
+  }, []);
   return (
     <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
       <div
@@ -569,7 +583,59 @@ function ComposeScreen() {
   const [recording, setRecording] = useState(false);
   const [text, setText] = useState("");
   const [sent, setSent] = useState(false);
-  const mood = detectMood(text);
+  const [agent, setAgent] = useState(null);
+  const [aiMood, setAiMood] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [agentError, setAgentError] = useState("");
+
+  // يقرأ المعنى تلقائياً بعد توقف الكتابة لحظة
+  useEffect(() => {
+    if (text.trim().length < 4) {
+      setAiMood(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const r = await fetch("/api/agent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text, mode: "mood" }),
+        });
+        if (!r.ok) throw new Error("fail");
+        const d = await r.json();
+        if (!cancelled) setAiMood(d.mood);
+      } catch (e) {
+        if (!cancelled) setAiMood(null);
+      }
+    }, 900);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [text]);
+
+  const mood = (agent && agent.mood) || aiMood || detectMood(text);
+
+  const askAgent = async () => {
+    if (!text.trim()) return;
+    setLoading(true);
+    setAgentError("");
+    setAgent(null);
+    try {
+      const r = await fetch("/api/agent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, mode: "suggest" }),
+      });
+      if (!r.ok) throw new Error("fail");
+      setAgent(await r.json());
+    } catch (e) {
+      setAgentError("تعذّر الاتصال بالوكيل، نستخدم الكشف البسيط الآن");
+    } finally {
+      setLoading(false);
+    }
+  };
   const style = MOOD_STYLES[mood];
 
   const speak = (message, onDone) => {
