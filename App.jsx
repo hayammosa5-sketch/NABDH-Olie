@@ -41,11 +41,13 @@ const TOKENS = {
 /*
   Automatic mood engine.
   The person never picks an emotion by hand — Nabdh reads the text of
-  each message and derives the character's mood from it. This is a
-  lightweight keyword/punctuation model standing in for the real
-  sentiment model the production app would call; swap detectMood's body
-  for an API call and everything downstream (expression, color, motion)
-  keeps working unchanged.
+  each message and derives the character's mood from it.
+
+  Two layers:
+    1) AI agent (/api/agent) — reads the MEANING of the message, so it works
+       without any emotion keyword ("ما أحد سأل عني اليوم" -> sad).
+    2) detectMood below — a lightweight keyword/punctuation fallback that is
+       used while the AI is thinking, or if the AI is unreachable.
 */
 const MOOD_STYLES = {
   happy: { hue: TOKENS.leaf, eyeDy: -7.5, mouthDy: 6, lift: 1.5, labelAr: "سعيد", emoji: "🙂" },
@@ -419,6 +421,8 @@ const MESSAGES = [
 
 function ChatScreen() {
   const [playingId, setPlayingId] = useState(3);
+
+  // مزاج كل رسالة واردة يقرأه وكيل الذكاء الاصطناعي من المعنى (بلا كلمات مفتاحية)
   const [moods, setMoods] = useState({});
   useEffect(() => {
     MESSAGES.filter((m) => m.from === "them").forEach(async (m) => {
@@ -431,9 +435,12 @@ function ChatScreen() {
         if (!r.ok) return;
         const d = await r.json();
         setMoods((prev) => ({ ...prev, [m.id]: d.mood }));
-      } catch (e) {}
+      } catch (e) {
+        // إذا تعذّر الاتصال نبقى على الكشف البسيط
+      }
     });
   }, []);
+
   return (
     <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
       <div
@@ -461,7 +468,7 @@ function ChatScreen() {
         {MESSAGES.map((m) => {
           const isThem = m.from === "them";
           const isPlaying = playingId === m.id;
-          const detected = isThem ? detectMood(m.text) : null;
+          const detected = isThem ? moods[m.id] || detectMood(m.text) : null;
           const style = detected ? MOOD_STYLES[detected] : null;
 
           if (!isThem) {
@@ -583,12 +590,14 @@ function ComposeScreen() {
   const [recording, setRecording] = useState(false);
   const [text, setText] = useState("");
   const [sent, setSent] = useState(false);
-  const [agent, setAgent] = useState(null);
-  const [aiMood, setAiMood] = useState(null);
+
+  // ---- وكيل نبض ----
+  const [agent, setAgent] = useState(null); // اقتراح الصياغة الأدفأ (بعد الضغط على الزر)
+  const [aiMood, setAiMood] = useState(null); // المزاج الذي يقرأه الذكاء الاصطناعي من المعنى
   const [loading, setLoading] = useState(false);
   const [agentError, setAgentError] = useState("");
 
-  // يقرأ المعنى تلقائياً بعد توقف الكتابة لحظة
+  // يقرأ المعنى تلقائياً بعد أن تتوقف الكتابة لحظة قصيرة
   useEffect(() => {
     if (text.trim().length < 4) {
       setAiMood(null);
@@ -615,7 +624,9 @@ function ComposeScreen() {
     };
   }, [text]);
 
+  // الأولوية: اقتراح الوكيل ثم قراءة المعنى ثم الكلمات البسيطة
   const mood = (agent && agent.mood) || aiMood || detectMood(text);
+  const style = MOOD_STYLES[mood];
 
   const askAgent = async () => {
     if (!text.trim()) return;
@@ -636,7 +647,6 @@ function ComposeScreen() {
       setLoading(false);
     }
   };
-  const style = MOOD_STYLES[mood];
 
   const speak = (message, onDone) => {
     if (!message || !message.trim()) return;
@@ -708,6 +718,7 @@ function ComposeScreen() {
     speak(text, () => {
       setSent(true);
       setText("");
+      setAgent(null);
       setTimeout(() => setSent(false), 1600);
     });
   };
@@ -720,7 +731,7 @@ function ComposeScreen() {
         </div>
       </div>
 
-      <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14, padding: 20 }}>
+      <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14, padding: 20 }}>
         <SpiritFace size={92} mood={mood} speaking={recording} />
         <div style={{ fontFamily: "Nunito, sans-serif", fontSize: 12, color: TOKENS.inkSoft }}>
           {sent ? "تم الإرسال ✓" : recording ? "Speaking your message…" : "This is how your character will speak"}
@@ -738,19 +749,72 @@ function ComposeScreen() {
         >
           <Sparkles size={12} color={style.hue} />
           <span style={{ fontFamily: "Nunito, sans-serif", fontWeight: 700, fontSize: 11, color: TOKENS.ink }}>
-            AI detected mood: {style.labelAr} {style.emoji}
+            {agent || aiMood ? "AI detected mood" : "Basic mood"}: {style.labelAr} {style.emoji}
           </span>
         </div>
         <div style={{ fontFamily: "Nunito, sans-serif", fontSize: 9.5, color: TOKENS.inkSoft, textAlign: "center", maxWidth: 220 }}>
           No manual picker — Nabdh reads what you write and updates the expression as you type
         </div>
+
+        <button
+          onClick={askAgent}
+          disabled={loading || !text.trim()}
+          style={{
+            border: "none", borderRadius: 20, padding: "8px 16px",
+            background: TOKENS.sky, color: "#fff",
+            fontFamily: "Nunito, sans-serif", fontWeight: 800, fontSize: 12,
+            cursor: "pointer", opacity: loading || !text.trim() ? 0.5 : 1,
+          }}
+        >
+          {loading ? "الوكيل يفكر..." : "✨ اقترح صياغة أدفأ"}
+        </button>
+
+        {agentError && (
+          <div style={{ fontFamily: "Nunito, sans-serif", fontSize: 10.5, color: TOKENS.emberDeep, textAlign: "center", maxWidth: 240, direction: "rtl" }}>
+            {agentError}
+          </div>
+        )}
+
+        {agent && agent.suggestion && agent.confidence >= 0.5 && (
+          <div style={{ background: TOKENS.card, borderRadius: 14, padding: 12, maxWidth: 260, direction: "rtl", textAlign: "right", boxShadow: "0 2px 10px rgba(62,58,52,0.08)" }}>
+            <div style={{ fontFamily: "Nunito, sans-serif", fontWeight: 800, fontSize: 13, color: TOKENS.ink, lineHeight: 1.6 }}>
+              {agent.suggestion}
+            </div>
+            <div style={{ fontFamily: "Nunito, sans-serif", fontSize: 10, color: TOKENS.inkSoft, marginTop: 4 }}>
+              {agent.reason}
+            </div>
+            <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+              <button
+                onClick={() => { setText(agent.suggestion); setAgent(null); }}
+                style={{ flex: 1, border: "none", borderRadius: 14, padding: "7px 0", background: TOKENS.leaf, color: "#fff", fontFamily: "Nunito, sans-serif", fontWeight: 800, fontSize: 11, cursor: "pointer" }}
+              >
+                استخدم الاقتراح
+              </button>
+              <button
+                onClick={() => setAgent(null)}
+                style={{ flex: 1, border: `1.5px solid ${TOKENS.parchmentDeep}`, borderRadius: 14, padding: "7px 0", background: "transparent", color: TOKENS.inkSoft, fontFamily: "Nunito, sans-serif", fontWeight: 800, fontSize: 11, cursor: "pointer" }}
+              >
+                أبقِ رسالتي
+              </button>
+            </div>
+          </div>
+        )}
+
+        {agent && agent.confidence < 0.5 && (
+          <div style={{ fontFamily: "Nunito, sans-serif", fontSize: 10.5, color: TOKENS.inkSoft, textAlign: "center", maxWidth: 240, direction: "rtl" }}>
+            لست متأكداً من فهم الرسالة، عدّليها أو أرسليها كما هي
+          </div>
+        )}
       </div>
 
       <div style={{ padding: "10px 14px 16px", background: TOKENS.card, borderTop: `1px solid ${TOKENS.parchmentDeep}` }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <input
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              setAgent(null);
+            }}
             placeholder="اكتب رسالتك..."
             style={{
               flex: 1,
@@ -802,6 +866,9 @@ function ComposeScreen() {
           >
             <Send size={15} color="#fff" />
           </button>
+        </div>
+        <div style={{ fontFamily: "Nunito, sans-serif", fontSize: 9, color: TOKENS.inkSoft, textAlign: "center", marginTop: 6, direction: "rtl" }}>
+          لقراءة المزاج بالذكاء الاصطناعي تُرسل رسالتك إلى خدمة خارجية، ولا يحفظها نبض
         </div>
       </div>
     </div>
