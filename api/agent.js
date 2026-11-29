@@ -1,3 +1,5 @@
+// الخادم الصغير لنبض: يتحدث مع نموذج الذكاء الاصطناعي.
+// المفتاح السري يبقى هنا فقط (في إعدادات Vercel)، ولا يُكتب في أي ملف.
 const MODEL = process.env.AI_MODEL || "claude-haiku-5-5";
 
 const MOOD_SYSTEM = `You read short personal messages, often in Arabic dialects (Iraqi, Gulf, Levantine, Egyptian) or Kurdish-Arabic mixes.
