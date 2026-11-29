@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { MessageCircle, Mic, Bell, Send, Play, Pause, Sparkles, Volume2 } from "lucide-react";
+import { MessageCircle, Mic, Bell, Send, Play, Pause, Sparkles, Volume2, Share2 } from "lucide-react";
 
 /*
   Design tokens — Nabdh (نبض / "Pulse")
@@ -57,19 +57,126 @@ const MOOD_STYLES = {
   angry: { hue: TOKENS.emberDeep, eyeDy: 2, mouthDy: -6, lift: -2.5, labelAr: "غاضب", emoji: "😠" },
 };
 
-const SAD_HINTS = ["حزين", "زعلان", "تعبان", "تعبت", "متضايق", "وحيد", "أسفة", "آسف", "😢", "💔", "😞"];
-const ANGRY_HINTS = ["غاضب", "عصبي", "مستفز", "زعلت مني", "طفشان", "مو راضي", "😠", "😡", "🤬"];
-const EXCITED_HINTS = ["!", "يجنن", "رهيب", "حماس", "🔥", "😍", "واو", "ماشاء الله"];
-const HAPPY_HINTS = ["حلو", "سعيد", "فرحان", "😊", "🌾", "الحمدلله", "يعطيك العافية"];
+const SAD_HINTS = ["حزين", "زعلان", "تعبان", "تعبت", "متضايق", "وحيد", "أسفة", "آسف", "😢", "💔", "😞", "sad", "lonely", "tired", "upset", "depressed", "unhappy", "خەمبار", "خەمگین", "غەمگین", "دڵتەنگ", "دلتەنگ", "تەنیام", "ماندووم", "xemgîn", "xemgin", "xemgînim", "dilteng", "dilteng im"];
+const ANGRY_HINTS = ["غاضب", "عصبي", "مستفز", "زعلت مني", "طفشان", "مو راضي", "😠", "😡", "🤬", "angry", "furious", "annoyed", "irritated", "hate", "توڕە", "تووڕە", "توڕەم", "عەسەبی", "بێزارم", "hêrs", "hers", "tûre", "ture", "aciz"];
+const EXCITED_HINTS = ["!", "يجنن", "رهيب", "حماس", "🔥", "😍", "واو", "ماشاء الله", "excited", "amazing", "awesome", "wow", "زۆر خۆشە", "سەرسام", "جوانە", "heyecan", "pir xweş e", "pir xwes e"];
+const HAPPY_HINTS = ["حلو", "سعيد", "فرحان", "😊", "🌾", "الحمدلله", "يعطيك العافية", "happy", "glad", "great", "thank", "خۆشحاڵ", "دڵخۆش", "شادم", "باشم", "kêfxweş", "kefxwes", "dilxweş", "dilxwes", "şad im", "sad im"];
+
+/*
+  توحيد الكتابة: كثيرون يكتبون الكوردية بلوحة مفاتيح عربية (ه بدل ە، ر بدل ڕ، ي بدل ێ ...)
+  والكوردية اللاتينية بلا علامات (ê î û ş ç). لذلك نوحّد النص والكلمات قبل المقارنة.
+*/
+function norm(s) {
+  return (s || "")
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/[ىيیێ]/g, "ي")
+    .replace(/[كک]/g, "ك")
+    .replace(/[ەھةه]/g, "ه")
+    .replace(/[ڕر]/g, "ر")
+    .replace(/[ڵل]/g, "ل")
+    .replace(/[ۆو]/g, "و")
+    .replace(/ڤ/g, "ف")
+    .replace(/[êé]/g, "e")
+    .replace(/[îí]/g, "i")
+    .replace(/[ûú]/g, "u")
+    .replace(/ş/g, "s")
+    .replace(/ç/g, "c");
+}
+
+const HINT_LISTS = {
+  angry: ANGRY_HINTS.concat(["tore", "tora", "ture", "tura", "tûre", "toreme", "torame"]).map(norm),
+  sad: SAD_HINTS.map(norm),
+  excited: EXCITED_HINTS.map(norm),
+  happy: HAPPY_HINTS.map(norm),
+};
+
+// كلمة لاتينية بسيطة تُقارن ببداية كل كلمة، وغيرها (عربي/كوردي/رموز) يُبحث عنه داخل النص
+function hasHint(list, t, tokens) {
+  return list.some((w) => (/^[a-z]+$/.test(w) ? tokens.some((k) => k.startsWith(w)) : t.includes(w)));
+}
 
 function detectMood(text) {
-  const t = (text || "").trim();
+  const t = norm(text).trim();
   if (!t) return "calm";
-  if (ANGRY_HINTS.some((w) => t.includes(w))) return "angry";
-  if (SAD_HINTS.some((w) => t.includes(w))) return "sad";
-  if (EXCITED_HINTS.some((w) => t.includes(w))) return "excited";
-  if (HAPPY_HINTS.some((w) => t.includes(w))) return "happy";
+  const tokens = t.split(/[^a-z]+/).filter(Boolean);
+  if (hasHint(HINT_LISTS.angry, t, tokens)) return "angry";
+  if (hasHint(HINT_LISTS.sad, t, tokens)) return "sad";
+  if (hasHint(HINT_LISTS.excited, t, tokens)) return "excited";
+  if (hasHint(HINT_LISTS.happy, t, tokens)) return "happy";
   return "calm";
+}
+
+/*
+  لغة الواجهة تتغير تلقائياً حسب ما تكتبه المستخدمة، بلا أي زر:
+  حروف كوردية خاصة (ە ڕ ڵ ۆ ێ ڤ) أو لاتينية كوردية (ê î û ş ç) -> كوردي،
+  حروف لاتينية عادية -> إنجليزي، وغير ذلك بالحروف العربية -> عربي.
+*/
+const STRINGS = {
+  ar: {
+    title: "رسالة جديدة",
+    caption: "هكذا ستتكلم شخصيتك",
+    speaking: "تُقرأ رسالتك…",
+    sent: "تم الإرسال ✓",
+    placeholder: "اكتب رسالتك...",
+    aiBtn: "اقترح صياغة أدفأ (ذكاء اصطناعي)",
+    useIt: "استخدم الاقتراح",
+    keep: "أبقِ رسالتي",
+    error: "تعذّر الاتصال بالوكيل، نستخدم الكشف البسيط الآن",
+    unsure: "لست متأكداً من فهم الرسالة، عدّليها أو أرسليها كما هي",
+    privacy: "لقراءة المزاج بالذكاء الاصطناعي تُرسل رسالتك إلى خدمة خارجية، ولا يحفظها نبض",
+    share: "مشاركة الرسالة",
+    fromNabd: "من نبض 💛",
+    copied: "تم نسخ الرسالة ✓",
+  },
+  ku: {
+    title: "نامەی نوێ",
+    caption: "ئەمە شێوازی قسەکردنی کارەکتەرەکەتە",
+    speaking: "نامەکەت دەخوێنرێتەوە…",
+    sent: "نێردرا ✓",
+    placeholder: "نامەکەت بنووسە...",
+    aiBtn: "پێشنیاری نووسینێکی گەرمتر (ژیریی دەستکرد)",
+    useIt: "ئەم پێشنیارە بەکاربهێنە",
+    keep: "نامەکەی خۆم بهێڵەوە",
+    error: "نەتوانرا پەیوەندی بە ئەیجێنتەوە بکرێت، ئێستا دۆزینەوەی سادە بەکاردێت",
+    unsure: "دڵنیا نیم لە تێگەیشتن لە نامەکە، دەستکاری بکە یان وەک خۆی بینێرە",
+    privacy: "بۆ خوێندنەوەی هەست بە ژیریی دەستکرد، نامەکەت بۆ خزمەتگوزارییەکی دەرەکی دەنێردرێت و نبض هەڵیناگرێت",
+    share: "هاوبەشکردنی نامە",
+    fromNabd: "لە نبضەوە 💛",
+    copied: "نامەکە کۆپی کرا ✓",
+  },
+  en: {
+    title: "New message",
+    caption: "This is how your character will speak",
+    speaking: "Speaking your message…",
+    sent: "Sent ✓",
+    placeholder: "Write your message...",
+    aiBtn: "Suggest a warmer wording (AI)",
+    useIt: "Use suggestion",
+    keep: "Keep mine",
+    error: "Could not reach the agent, using simple detection for now",
+    unsure: "I am not sure I understood the message, edit it or send it as it is",
+    privacy: "To read the mood with AI, your message is sent to an external service and Nabdh does not store it",
+    share: "Share message",
+    fromNabd: "Sent from Nabdh 💛",
+    copied: "Message copied ✓",
+  },
+};
+
+// كلمات كوردية شائعة (بعد التوحيد) تكفي لاكتشاف الكوردية حتى لو كُتبت بلوحة مفاتيح عربية
+const KU_WORDS = ["ئهز", "ئهمن", "ئهمه", "ئهوه", "ههمو", "ههر", "دهكهم", "ناكهم", "نهبم", "ez", "xwes", "xemgin", "xemginim", "torame", "torama", "tore", "spas", "cawa"];
+
+function detectLang(text) {
+  const raw = text || "";
+  if (/[ەڕڵۆێڤ]/.test(raw)) return "ku";
+  const tokens = norm(raw).split(/[^a-z\u0600-\u06FF]+/).filter(Boolean);
+  if (tokens.some((k) => KU_WORDS.includes(k))) return "ku";
+  const latin = (raw.match(/[A-Za-zêîûşçÊÎÛŞÇ]/g) || []).length;
+  const arabic = (raw.match(/[\u0600-\u06FF]/g) || []).length;
+  if (!latin && !arabic) return null;
+  if (latin > arabic) return /[êîûşçÊÎÛŞÇ]/.test(raw) ? "ku" : "en";
+  return "ar";
 }
 
 function useLipSync(active) {
@@ -597,6 +704,37 @@ function ComposeScreen() {
   const [loading, setLoading] = useState(false);
   const [agentError, setAgentError] = useState("");
 
+  // لغة الواجهة تتبع لغة الكتابة تلقائياً
+  const [lang, setLang] = useState("ar");
+  useEffect(() => {
+    const l = detectLang(text);
+    if (l) setLang(l);
+  }, [text]);
+  const t = STRINGS[lang];
+  const dir = lang === "en" ? "ltr" : "rtl";
+  const [copied, setCopied] = useState(false);
+
+  // مشاركة الرسالة خارج التطبيق (واتساب، تيليغرام...) مع توقيع «من نبض»
+  const handleShare = async () => {
+    if (!text.trim()) return;
+    const msg = `${text.trim()}\n\n— ${t.fromNabd}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ text: msg, url: window.location.origin });
+        return;
+      }
+    } catch (e) {
+      if (e && e.name === "AbortError") return;
+    }
+    try {
+      await navigator.clipboard.writeText(`${msg}\n${window.location.origin}`);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch (e) {
+      window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank");
+    }
+  };
+
   // يقرأ المعنى تلقائياً بعد أن تتوقف الكتابة لحظة قصيرة
   useEffect(() => {
     if (text.trim().length < 4) {
@@ -642,7 +780,7 @@ function ComposeScreen() {
       if (!r.ok) throw new Error("fail");
       setAgent(await r.json());
     } catch (e) {
-      setAgentError("تعذّر الاتصال بالوكيل، نستخدم الكشف البسيط الآن");
+      setAgentError("fail");
     } finally {
       setLoading(false);
     }
@@ -727,56 +865,24 @@ function ComposeScreen() {
     <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
       <div style={{ padding: "14px 16px 6px", background: TOKENS.card, borderBottom: `1px solid ${TOKENS.parchmentDeep}` }}>
         <div style={{ fontFamily: "Baloo 2, sans-serif", fontWeight: 700, fontSize: 15, color: TOKENS.ink }}>
-          New message
+          {t.title}
         </div>
       </div>
 
-      <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14, padding: 20 }}>
+      <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14, padding: 20, background: `${style.hue}26`, transition: "background 0.6s ease" }}>
         <SpiritFace size={92} mood={mood} speaking={recording} />
         <div style={{ fontFamily: "Nunito, sans-serif", fontSize: 12, color: TOKENS.inkSoft }}>
-          {sent ? "تم الإرسال ✓" : recording ? "Speaking your message…" : "This is how your character will speak"}
+          {sent ? t.sent : copied ? t.copied : recording ? t.speaking : t.caption}
         </div>
-
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-            padding: "6px 14px",
-            borderRadius: 20,
-            background: `${style.hue}1F`,
-          }}
-        >
-          <Sparkles size={12} color={style.hue} />
-          <span style={{ fontFamily: "Nunito, sans-serif", fontWeight: 700, fontSize: 11, color: TOKENS.ink }}>
-            {agent || aiMood ? "AI detected mood" : "Basic mood"}: {style.labelAr} {style.emoji}
-          </span>
-        </div>
-        <div style={{ fontFamily: "Nunito, sans-serif", fontSize: 9.5, color: TOKENS.inkSoft, textAlign: "center", maxWidth: 220 }}>
-          No manual picker — Nabdh reads what you write and updates the expression as you type
-        </div>
-
-        <button
-          onClick={askAgent}
-          disabled={loading || !text.trim()}
-          style={{
-            border: "none", borderRadius: 20, padding: "8px 16px",
-            background: TOKENS.sky, color: "#fff",
-            fontFamily: "Nunito, sans-serif", fontWeight: 800, fontSize: 12,
-            cursor: "pointer", opacity: loading || !text.trim() ? 0.5 : 1,
-          }}
-        >
-          {loading ? "الوكيل يفكر..." : "✨ اقترح صياغة أدفأ"}
-        </button>
 
         {agentError && (
           <div style={{ fontFamily: "Nunito, sans-serif", fontSize: 10.5, color: TOKENS.emberDeep, textAlign: "center", maxWidth: 240, direction: "rtl" }}>
-            {agentError}
+            {t.error}
           </div>
         )}
 
         {agent && agent.suggestion && agent.confidence >= 0.5 && (
-          <div style={{ background: TOKENS.card, borderRadius: 14, padding: 12, maxWidth: 260, direction: "rtl", textAlign: "right", boxShadow: "0 2px 10px rgba(62,58,52,0.08)" }}>
+          <div style={{ background: TOKENS.card, borderRadius: 14, padding: 12, maxWidth: 260, direction: dir, textAlign: "start", boxShadow: "0 2px 10px rgba(62,58,52,0.08)" }}>
             <div style={{ fontFamily: "Nunito, sans-serif", fontWeight: 800, fontSize: 13, color: TOKENS.ink, lineHeight: 1.6 }}>
               {agent.suggestion}
             </div>
@@ -788,13 +894,13 @@ function ComposeScreen() {
                 onClick={() => { setText(agent.suggestion); setAgent(null); }}
                 style={{ flex: 1, border: "none", borderRadius: 14, padding: "7px 0", background: TOKENS.leaf, color: "#fff", fontFamily: "Nunito, sans-serif", fontWeight: 800, fontSize: 11, cursor: "pointer" }}
               >
-                استخدم الاقتراح
+                {t.useIt}
               </button>
               <button
                 onClick={() => setAgent(null)}
                 style={{ flex: 1, border: `1.5px solid ${TOKENS.parchmentDeep}`, borderRadius: 14, padding: "7px 0", background: "transparent", color: TOKENS.inkSoft, fontFamily: "Nunito, sans-serif", fontWeight: 800, fontSize: 11, cursor: "pointer" }}
               >
-                أبقِ رسالتي
+                {t.keep}
               </button>
             </div>
           </div>
@@ -802,33 +908,83 @@ function ComposeScreen() {
 
         {agent && agent.confidence < 0.5 && (
           <div style={{ fontFamily: "Nunito, sans-serif", fontSize: 10.5, color: TOKENS.inkSoft, textAlign: "center", maxWidth: 240, direction: "rtl" }}>
-            لست متأكداً من فهم الرسالة، عدّليها أو أرسليها كما هي
+            {t.unsure}
           </div>
         )}
       </div>
 
       <div style={{ padding: "10px 14px 16px", background: TOKENS.card, borderTop: `1px solid ${TOKENS.parchmentDeep}` }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <input
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              setAgent(null);
-            }}
-            placeholder="اكتب رسالتك..."
-            style={{
-              flex: 1,
-              border: `1.5px solid ${TOKENS.parchmentDeep}`,
-              borderRadius: 20,
-              padding: "9px 14px",
-              fontFamily: "Nunito, sans-serif",
-              fontSize: 12,
-              outline: "none",
-              background: TOKENS.parchment,
-              color: TOKENS.ink,
-              direction: "rtl",
-            }}
-          />
+          <div style={{ position: "relative", flex: 1, direction: dir }}>
+            <input
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                setAgent(null);
+              }}
+              placeholder={t.placeholder}
+              style={{
+                width: "100%",
+                boxSizing: "border-box",
+                border: `1.5px solid ${TOKENS.parchmentDeep}`,
+                borderRadius: 20,
+                padding: "9px 14px",
+                paddingInlineEnd: 44,
+                fontFamily: "Nunito, sans-serif",
+                fontSize: 12,
+                outline: "none",
+                background: TOKENS.parchment,
+                color: TOKENS.ink,
+                direction: dir,
+              }}
+            />
+            {/* زر الذكاء الاصطناعي: شرارة ✨ بجانب الحقل، لتعرف المستخدمة أنه AI */}
+            <button
+              onClick={askAgent}
+              disabled={loading || !text.trim()}
+              title={t.aiBtn}
+              aria-label={t.aiBtn}
+              style={{
+                position: "absolute",
+                insetInlineEnd: 4,
+                top: "50%",
+                transform: "translateY(-50%)",
+                width: 30,
+                height: 30,
+                borderRadius: "50%",
+                border: "none",
+                background: `linear-gradient(135deg, ${TOKENS.sky}, ${TOKENS.lavender})`,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: loading || !text.trim() ? "default" : "pointer",
+                opacity: !text.trim() && !loading ? 0.45 : 1,
+                animation: text.trim() && !loading ? "aiGlow 2.4s ease-in-out infinite" : "none",
+                padding: 0,
+              }}
+            >
+              <span style={{ display: "flex", animation: loading ? "aiSpin 1.1s linear infinite" : "none" }}>
+                <Sparkles size={16} color="#fff" />
+              </span>
+              <span
+                style={{
+                  position: "absolute",
+                  top: -5,
+                  insetInlineEnd: -3,
+                  background: TOKENS.ink,
+                  color: "#fff",
+                  fontFamily: "Nunito, sans-serif",
+                  fontWeight: 800,
+                  fontSize: 7,
+                  lineHeight: 1,
+                  padding: "2px 3px",
+                  borderRadius: 6,
+                }}
+              >
+                AI
+              </span>
+            </button>
+          </div>
           <button
             onClick={handleMicClick}
             style={{
@@ -866,9 +1022,29 @@ function ComposeScreen() {
           >
             <Send size={15} color="#fff" />
           </button>
+          <button
+            onClick={handleShare}
+            title={t.share}
+            aria-label={t.share}
+            style={{
+              width: 38,
+              height: 38,
+              borderRadius: "50%",
+              border: "none",
+              background: TOKENS.ember,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              cursor: text.trim() ? "pointer" : "default",
+              flexShrink: 0,
+              opacity: text.trim() ? 1 : 0.5,
+            }}
+          >
+            <Share2 size={15} color="#fff" />
+          </button>
         </div>
-        <div style={{ fontFamily: "Nunito, sans-serif", fontSize: 9, color: TOKENS.inkSoft, textAlign: "center", marginTop: 6, direction: "rtl" }}>
-          لقراءة المزاج بالذكاء الاصطناعي تُرسل رسالتك إلى خدمة خارجية، ولا يحفظها نبض
+        <div style={{ fontFamily: "Nunito, sans-serif", fontSize: 9, color: TOKENS.inkSoft, textAlign: "center", marginTop: 6, direction: dir }}>
+          {t.privacy}
         </div>
       </div>
     </div>
@@ -1076,6 +1252,14 @@ export default function NabdhApp() {
         @keyframes headNod {
           0%, 100% { transform: rotate(0deg) translateY(0); }
           50% { transform: rotate(3deg) translateY(2px); }
+        }
+        @keyframes aiGlow {
+          0%, 100% { box-shadow: 0 0 0 0 rgba(126,200,222,0.55); }
+          50% { box-shadow: 0 0 0 6px rgba(126,200,222,0); }
+        }
+        @keyframes aiSpin {
+          from { transform: rotate(0deg); }
+          to { transform: rotate(360deg); }
         }
         @keyframes headTiltSway {
           0%, 100% { transform: rotate(-7deg); }
