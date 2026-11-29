@@ -2,10 +2,10 @@
 // المفتاح السري يبقى هنا فقط (في إعدادات Vercel)، ولا يُكتب في أي ملف.
 const MODEL = process.env.AI_MODEL || "claude-haiku-5-5";
 
-const MOOD_SYSTEM = `You read short personal messages, often in Arabic dialects (Iraqi, Gulf, Levantine, Egyptian) or Kurdish-Arabic mixes.
+const MOOD_SYSTEM = `You read short personal messages, often in Arabic dialects (Iraqi, Gulf, Levantine, Egyptian), Kurdish (Sorani and Badini/Kurmanji, written in Arabic or Latin script), English, or mixes of these.
 Infer the emotion the writer is expressing from the MEANING, the situation, the tone and emojis. Do NOT rely on emotion keywords being present.
 Choose exactly one mood: happy, calm, excited, sad, angry.
-Examples: "ما أحد سأل عني اليوم" -> sad. "كل مرة نفس الشي وما أحد يسمع" -> angry. "خلصت المشروع والكل صفّق لي" -> excited.
+Examples: "ما أحد سأل عني اليوم" -> sad. "كل مرة نفس الشي وما أحد يسمع" -> angry. "خلصت المشروع والكل صفّق لي" -> excited. "کەس پرسیاری لێنەکردم ئەمڕۆ" -> sad.
 If the text is too short or unclear, return calm with low confidence.
 Return ONLY JSON: {"mood":"...","confidence":0.0}`;
 
@@ -13,7 +13,7 @@ const SUGGEST_SYSTEM = `You are the warm-message agent of an app called Nabdh.
 The user writes a short personal message. Do three things:
 1. Detect its mood from its meaning (not keywords): happy, calm, excited, sad, angry.
 2. Decide if it sounds dry or cold.
-3. Suggest a warmer version in the SAME language and dialect, same meaning, short and natural.
+3. Suggest a warmer version in the SAME language and dialect (Arabic, Kurdish in the same script the user used, or English), same meaning, short and natural.
 Rules: never add new facts, never exaggerate. If the message is already warm, return it unchanged.
 If the text is unclear, set confidence below 0.5 and suggestion to "".
 Return ONLY JSON: {"mood":"...","dry":true,"confidence":0.0,"suggestion":"...","reason":"one short sentence"}`;
@@ -43,7 +43,10 @@ export default async function handler(req, res) {
         messages: [{ role: "user", content: text }],
       }),
     });
-    if (!r.ok) return res.status(502).json({ error: "ai failed" });
+    if (!r.ok) {
+      console.error("AI error", r.status, await r.text());
+      return res.status(502).json({ error: "ai failed", status: r.status });
+    }
     const data = await r.json();
     const raw = (data.content || []).map((b) => b.text || "").join("");
     const p = JSON.parse(raw.replace(/```json|```/g, "").trim());
@@ -58,6 +61,7 @@ export default async function handler(req, res) {
       reason: String(p.reason || "").slice(0, 200),
     });
   } catch (e) {
+    console.error("agent error", e);
     return res.status(500).json({ error: "agent error" });
   }
 }
