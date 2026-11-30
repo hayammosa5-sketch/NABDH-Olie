@@ -2,7 +2,14 @@
 // المفاتيح السرية تبقى هنا فقط (في إعدادات Vercel)، ولا تُكتب في أي ملف.
 // يعمل بمفتاح Gemini المجاني (GEMINI_API_KEY) أو بمفتاح Claude (ANTHROPIC_API_KEY).
 // إن وُجد الاثنان يُستخدم Gemini أولاً.
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.7-flash";
+// نموذج خفيف (Flash-Lite) أوسع حصة مجانية. إن كان مشغولاً (503) أو تجاوزنا الحصة (429)
+// ننتقل تلقائياً إلى النموذج التالي في القائمة.
+const GEMINI_MODELS = [
+  process.env.GEMINI_MODEL,
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-3.7-flash",
+].filter((m, i, arr) => m && arr.indexOf(m) === i);
 const CLAUDE_MODEL = process.env.AI_MODEL || "claude-haiku-5-5";
 
 const MOOD_SYSTEM = `You read short personal messages, often in Arabic dialects (Iraqi, Gulf, Levantine, Egyptian), Kurdish (Sorani and Badini/Kurmanji, written in Arabic or Latin script), English, or mixes of these.
@@ -24,33 +31,42 @@ Return ONLY JSON: {"mood":"...","dry":true,"confidence":0.0,"suggestion":"...","
 const MOODS = ["happy", "calm", "excited", "sad", "angry"];
 
 async function askGemini(system, text, maxTokens) {
-  const r = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
-    {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-goog-api-key": process.env.GEMINI_API_KEY,
-      },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: system }] },
-        contents: [{ role: "user", parts: [{ text }] }],
-        generationConfig: {
-          // نترك مجالاً للتفكير الداخلي حتى لا يُقطع الجواب
-          maxOutputTokens: Math.max(maxTokens, 1024),
-          temperature: 0.4,
-          responseMimeType: "application/json",
-        },
-      }),
+  for (const model of GEMINI_MODELS) {
+    try {
+      const r = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-goog-api-key": process.env.GEMINI_API_KEY,
+          },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: system }] },
+            contents: [{ role: "user", parts: [{ text }] }],
+            generationConfig: {
+              // نترك مجالاً للتفكير الداخلي حتى لا يُقطع الجواب
+              maxOutputTokens: Math.max(maxTokens, 1024),
+              temperature: 0.4,
+              responseMimeType: "application/json",
+            },
+          }),
+        }
+      );
+      if (!r.ok) {
+        console.error("Gemini error", model, r.status, (await r.text()).slice(0, 300));
+        continue; // جرّب النموذج التالي
+      }
+      const data = await r.json();
+      const parts =
+        (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
+      const out = parts.map((p) => p.text || "").join("");
+      if (out) return out;
+    } catch (e) {
+      console.error("Gemini fetch failed", model, e);
     }
-  );
-  if (!r.ok) {
-    console.error("Gemini error", r.status, await r.text());
-    return null;
   }
-  const data = await r.json();
-  const parts = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
-  return parts.map((p) => p.text || "").join("");
+  return null;
 }
 
 async function askClaude(system, text, maxTokens) {
