@@ -1,6 +1,9 @@
 // الخادم الصغير لنبض: يتحدث مع نموذج الذكاء الاصطناعي.
-// المفتاح السري يبقى هنا فقط (في إعدادات Vercel)، ولا يُكتب في أي ملف.
-const MODEL = process.env.AI_MODEL || "claude-haiku-5-5";
+// المفاتيح السرية تبقى هنا فقط (في إعدادات Vercel)، ولا تُكتب في أي ملف.
+// يعمل بمفتاح Gemini المجاني (GEMINI_API_KEY) أو بمفتاح Claude (ANTHROPIC_API_KEY).
+// إن وُجد الاثنان يُستخدم Gemini أولاً.
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.7-flash";
+const CLAUDE_MODEL = process.env.AI_MODEL || "claude-haiku-5-5";
 
 const MOOD_SYSTEM = `You read short personal messages, often in Arabic dialects (Iraqi, Gulf, Levantine, Egyptian), Kurdish (Sorani and Badini/Kurmanji, written in Arabic or Latin script), English, or mixes of these.
 Infer the emotion the writer is expressing from the MEANING, the situation, the tone and emojis. Do NOT rely on emotion keywords being present.
@@ -20,35 +23,75 @@ Return ONLY JSON: {"mood":"...","dry":true,"confidence":0.0,"suggestion":"...","
 
 const MOODS = ["happy", "calm", "excited", "sad", "angry"];
 
+async function askGemini(system, text, maxTokens) {
+  const r = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-goog-api-key": process.env.GEMINI_API_KEY,
+      },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents: [{ role: "user", parts: [{ text }] }],
+        generationConfig: {
+          // نترك مجالاً للتفكير الداخلي حتى لا يُقطع الجواب
+          maxOutputTokens: Math.max(maxTokens, 1024),
+          temperature: 0.4,
+          responseMimeType: "application/json",
+        },
+      }),
+    }
+  );
+  if (!r.ok) {
+    console.error("Gemini error", r.status, await r.text());
+    return null;
+  }
+  const data = await r.json();
+  const parts = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
+  return parts.map((p) => p.text || "").join("");
+}
+
+async function askClaude(system, text, maxTokens) {
+  const r = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": process.env.ANTHROPIC_API_KEY,
+      "anthropic-version": "2023-06-01",
+    },
+    body: JSON.stringify({
+      model: CLAUDE_MODEL,
+      max_tokens: maxTokens,
+      system,
+      messages: [{ role: "user", content: text }],
+    }),
+  });
+  if (!r.ok) {
+    console.error("Claude error", r.status, await r.text());
+    return null;
+  }
+  const data = await r.json();
+  return (data.content || []).map((b) => b.text || "").join("");
+}
+
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
   const body = req.body || {};
   const text = String(body.text || "").trim().slice(0, 500);
   const suggest = body.mode === "suggest";
   if (!text) return res.status(400).json({ error: "empty" });
-  if (!process.env.ANTHROPIC_API_KEY) return res.status(500).json({ error: "no key" });
+
+  const useGemini = !!process.env.GEMINI_API_KEY;
+  if (!useGemini && !process.env.ANTHROPIC_API_KEY) return res.status(500).json({ error: "no key" });
 
   try {
-    const r = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": process.env.ANTHROPIC_API_KEY,
-        "anthropic-version": "2023-06-01",
-      },
-      body: JSON.stringify({
-        model: MODEL,
-        max_tokens: suggest ? 300 : 60,
-        system: suggest ? SUGGEST_SYSTEM : MOOD_SYSTEM,
-        messages: [{ role: "user", content: text }],
-      }),
-    });
-    if (!r.ok) {
-      console.error("AI error", r.status, await r.text());
-      return res.status(502).json({ error: "ai failed", status: r.status });
-    }
-    const data = await r.json();
-    const raw = (data.content || []).map((b) => b.text || "").join("");
+    const system = suggest ? SUGGEST_SYSTEM : MOOD_SYSTEM;
+    const maxTokens = suggest ? 300 : 60;
+    const raw = useGemini ? await askGemini(system, text, maxTokens) : await askClaude(system, text, maxTokens);
+    if (raw === null) return res.status(502).json({ error: "ai failed" });
+
     const p = JSON.parse(raw.replace(/```json|```/g, "").trim());
     const mood = MOODS.includes(p.mood) ? p.mood : "calm";
     const confidence = Number(p.confidence) || 0;
