@@ -20,13 +20,18 @@ If the text is too short or unclear, return calm with low confidence.
 Return ONLY JSON: {"mood":"...","confidence":0.0}`;
 
 const SUGGEST_SYSTEM = `You are the warm-message agent of an app called Nabdh.
-The user writes a short personal message. Do three things:
+The user is WRITING a message that they will send to someone. You never reply to the user; you only rewrite THEIR message.
+Do three things:
 1. Detect its mood from its meaning (not keywords): happy, calm, excited, sad, angry.
 2. Decide if it sounds dry or cold.
-3. Suggest a warmer version in the SAME language and dialect (Arabic, Kurdish in the same script the user used, or English), same meaning, short and natural.
-Rules: never add new facts, never exaggerate. If the message is already warm, return it unchanged.
+3. Rewrite the SAME message, in the writer's own voice (first person, same sender, same receiver), a bit warmer, short and natural, in the SAME language, dialect and script (Arabic, Kurdish in the same script the user used, or English).
+Rules: keep the same meaning and the same facts. Never add new facts, never answer the message, never speak as the receiver, never change who is speaking. Do not exaggerate. If the message is already warm, return it unchanged.
+Write "reason" in the SAME language as the user's message (an Arabic message gets an Arabic reason, a Kurdish message a Kurdish reason, an English message an English reason): one short, kind sentence, addressed to the writer.
 If the text is unclear, set confidence below 0.5 and suggestion to "".
-Return ONLY JSON: {"mood":"...","dry":true,"confidence":0.0,"suggestion":"...","reason":"one short sentence"}`;
+Examples:
+"ما حد سأل عني اليوم" -> {"mood":"sad","dry":true,"confidence":0.9,"suggestion":"ما حد سأل عني اليوم، وأحتاج أحد يسأل عني","reason":"رسالتك تحمل شعوراً بالوحدة، فجعلتُها أصدق وأدفأ."}
+"تعال بسرعة" -> {"mood":"calm","dry":true,"confidence":0.8,"suggestion":"تعال بسرعة لو سمحت، أحتاجك","reason":"كانت الرسالة قصيرة وجافة، فأضفتُ لطفاً بسيطاً."}
+Return ONLY JSON: {"mood":"...","dry":true,"confidence":0.0,"suggestion":"...","reason":"..."}`;
 
 const MOODS = ["happy", "calm", "excited", "sad", "angry"];
 
