@@ -123,12 +123,19 @@ const STRINGS = {
     aiBtn: "اقترح صياغة أدفأ (ذكاء اصطناعي)",
     useIt: "استخدم الاقتراح",
     keep: "أبقِ رسالتي",
-    error: "تعذّر الاتصال بالوكيل، نستخدم الكشف البسيط الآن",
+    error: "الوكيل مشغول الآن، نستخدم الكشف البسيط مؤقتاً. جرّبي بعد لحظات",
     unsure: "لست متأكداً من فهم الرسالة، عدّليها أو أرسليها كما هي",
     privacy: "لقراءة المزاج بالذكاء الاصطناعي تُرسل رسالتك إلى خدمة خارجية، ولا يحفظها نبض",
     share: "مشاركة الرسالة",
     fromNabd: "من نبض 💛",
     copied: "تم نسخ الرسالة ✓",
+    saved: "تم حفظ الرسالة الصوتية ✓",
+    listening: "جارٍ الاستماع… تكلّمي الآن",
+    voiceMsg: "رسالة صوتية",
+    micTitle: "سجّل رسالة بصوتك",
+    micError: "تعذّر استخدام الميكروفون، اسمحي للمتصفح بالوصول إليه",
+    play: "تشغيل",
+    del: "حذف",
   },
   ku: {
     title: "نامەی نوێ",
@@ -139,12 +146,19 @@ const STRINGS = {
     aiBtn: "پێشنیاری نووسینێکی گەرمتر (ژیریی دەستکرد)",
     useIt: "ئەم پێشنیارە بەکاربهێنە",
     keep: "نامەکەی خۆم بهێڵەوە",
-    error: "نەتوانرا پەیوەندی بە ئەیجێنتەوە بکرێت، ئێستا دۆزینەوەی سادە بەکاردێت",
+    error: "ئەیجێنتەکە ئێستا سەرقاڵە، بۆ ماوەیەک دۆزینەوەی سادە بەکاردێت. دوای ساتێک هەوڵ بدەوە",
     unsure: "دڵنیا نیم لە تێگەیشتن لە نامەکە، دەستکاری بکە یان وەک خۆی بینێرە",
     privacy: "بۆ خوێندنەوەی هەست بە ژیریی دەستکرد، نامەکەت بۆ خزمەتگوزارییەکی دەرەکی دەنێردرێت و نبض هەڵیناگرێت",
     share: "هاوبەشکردنی نامە",
     fromNabd: "لە نبضەوە 💛",
     copied: "نامەکە کۆپی کرا ✓",
+    saved: "نامە دەنگییەکە پاشەکەوت کرا ✓",
+    listening: "گوێ دەگرم… ئێستا قسە بکە",
+    voiceMsg: "نامەی دەنگی",
+    micTitle: "نامەیەک بە دەنگی خۆت تۆمار بکە",
+    micError: "نەتوانرا مایکرۆفۆن بەکاربهێنرێت، ڕێگە بە وێبگەڕ بدە",
+    play: "لێدان",
+    del: "سڕینەوە",
   },
   en: {
     title: "New message",
@@ -155,12 +169,19 @@ const STRINGS = {
     aiBtn: "Suggest a warmer wording (AI)",
     useIt: "Use suggestion",
     keep: "Keep mine",
-    error: "Could not reach the agent, using simple detection for now",
+    error: "The agent is busy, using simple detection for now. Try again in a moment",
     unsure: "I am not sure I understood the message, edit it or send it as it is",
     privacy: "To read the mood with AI, your message is sent to an external service and Nabdh does not store it",
     share: "Share message",
     fromNabd: "Sent from Nabdh 💛",
     copied: "Message copied ✓",
+    saved: "Voice message saved ✓",
+    listening: "Listening… speak now",
+    voiceMsg: "Voice message",
+    micTitle: "Record a voice message",
+    micError: "Could not use the microphone, please allow access",
+    play: "Play",
+    del: "Delete",
   },
 };
 
@@ -693,6 +714,16 @@ function ChatScreen() {
   );
 }
 
+// ذاكرة مؤقتة لنتائج قراءة المزاح حتى لا نكرّر الطلب نفسه ونستهلك الحصة المجانية
+const AI_MOOD_CACHE = {};
+
+// أفضل صيغة تسجيل يدعمها المتصفح (آيفون: mp4، كروم: webm)
+function pickMime() {
+  if (typeof MediaRecorder === "undefined") return "";
+  const c = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"];
+  return c.find((m) => MediaRecorder.isTypeSupported(m)) || "";
+}
+
 function ComposeScreen() {
   const [recording, setRecording] = useState(false);
   const [text, setText] = useState("");
@@ -713,9 +744,140 @@ function ComposeScreen() {
   const t = STRINGS[lang];
   const dir = lang === "en" ? "ltr" : "rtl";
   const [copied, setCopied] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  // ---- الرسالة الصوتية: تسجيل صوتك + تحويل الكلام إلى نص ليفهم الروبوت المزاج ----
+  const [listening, setListening] = useState(false);
+  const [voice, setVoice] = useState(null); // { blob, url, type }
+  const [playing, setPlaying] = useState(false);
+  const [micError, setMicError] = useState(false);
+  const mrRef = useRef(null);
+  const chunksRef = useRef([]);
+  const recogRef = useRef(null);
+  const recogOnRef = useRef(false);
+  const audioRef = useRef(null);
+
+  const stopPlay = () => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    setPlaying(false);
+  };
+
+  const clearVoice = () => {
+    stopPlay();
+    if (voice && voice.url) URL.revokeObjectURL(voice.url);
+    setVoice(null);
+  };
+
+  const playVoice = (onDone) => {
+    if (!voice) return;
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    stopPlay();
+    const a = new Audio(voice.url);
+    audioRef.current = a;
+    a.onplay = () => setPlaying(true);
+    a.onended = () => {
+      setPlaying(false);
+      if (onDone) onDone();
+    };
+    a.onerror = () => setPlaying(false);
+    a.play().catch(() => setPlaying(false));
+  };
+
+  const startRecognition = () => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return;
+    const rec = new SR();
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.lang = lang === "en" ? "en-US" : lang === "ku" ? "ckb-IQ" : "ar-IQ";
+    let finalText = "";
+    rec.onresult = (ev) => {
+      let interim = "";
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const r = ev.results[i];
+        if (r.isFinal) finalText += r[0].transcript + " ";
+        else interim += r[0].transcript;
+      }
+      setText((finalText + interim).trim());
+      setAgent(null);
+    };
+    rec.onerror = (e) => {
+      // الكوردية غير مدعومة في بعض المتصفحات: نرجع إلى العربية العراقية
+      if (e && e.error === "language-not-supported" && rec.lang !== "ar-IQ") {
+        rec.lang = "ar-IQ";
+        try { rec.start(); } catch (err) {}
+      }
+    };
+    rec.onend = () => {
+      // كروم يوقف الاستماع عند الصمت، فنعيد تشغيله ما دام التسجيل مستمراً
+      if (recogOnRef.current) {
+        try { rec.start(); } catch (err) {}
+      }
+    };
+    recogOnRef.current = true;
+    recogRef.current = rec;
+    try { rec.start(); } catch (err) {}
+  };
+
+  const startVoice = async () => {
+    setMicError(false);
+    clearVoice();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mime = pickMime();
+      const mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      chunksRef.current = [];
+      mr.ondataavailable = (e) => {
+        if (e.data && e.data.size) chunksRef.current.push(e.data);
+      };
+      mr.onstop = () => {
+        const type = mr.mimeType || mime || "audio/webm";
+        const blob = new Blob(chunksRef.current, { type });
+        setVoice({ blob, url: URL.createObjectURL(blob), type });
+        stream.getTracks().forEach((tr) => tr.stop());
+      };
+      mr.start();
+      mrRef.current = mr;
+      setText("");
+      setListening(true);
+      startRecognition();
+    } catch (e) {
+      setMicError(true);
+    }
+  };
+
+  const stopVoice = () => {
+    recogOnRef.current = false;
+    try { if (recogRef.current) recogRef.current.stop(); } catch (e) {}
+    try { if (mrRef.current && mrRef.current.state !== "inactive") mrRef.current.stop(); } catch (e) {}
+    setListening(false);
+  };
 
   // مشاركة الرسالة خارج التطبيق (واتساب، تيليغرام...) مع توقيع «من نبض»
   const handleShare = async () => {
+    if (voice) {
+      const ext = voice.type.includes("mp4") ? "m4a" : voice.type.includes("ogg") ? "ogg" : "webm";
+      const file = new File([voice.blob], `nabd-voice.${ext}`, { type: voice.type.split(";")[0] });
+      const caption = text.trim() ? `${text.trim()}\n\n— ${t.fromNabd}` : t.fromNabd;
+      try {
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], text: caption });
+          return;
+        }
+      } catch (e) {
+        if (e && e.name === "AbortError") return;
+      }
+      const a = document.createElement("a");
+      a.href = voice.url;
+      a.download = file.name;
+      a.click();
+      setSaved(true);
+      setTimeout(() => setSaved(false), 1800);
+      return;
+    }
     if (!text.trim()) return;
     const msg = `${text.trim()}\n\n— ${t.fromNabd}`;
     try {
@@ -737,8 +899,14 @@ function ComposeScreen() {
 
   // يقرأ المعنى تلقائياً بعد أن تتوقف الكتابة لحظة قصيرة
   useEffect(() => {
-    if (text.trim().length < 4) {
+    const key = text.trim();
+    if (key.length < 6 || detectMood(key) !== "calm") {
+      // نص قصير أو فيه كلمة مزاج واضحة: لا حاجة لاستهلاك حصة الذكاء الاصطناعي
       setAiMood(null);
+      return;
+    }
+    if (AI_MOOD_CACHE[key]) {
+      setAiMood(AI_MOOD_CACHE[key]);
       return;
     }
     let cancelled = false;
@@ -751,11 +919,12 @@ function ComposeScreen() {
         });
         if (!r.ok) throw new Error("fail");
         const d = await r.json();
+        AI_MOOD_CACHE[key] = d.mood;
         if (!cancelled) setAiMood(d.mood);
       } catch (e) {
         if (!cancelled) setAiMood(null);
       }
-    }, 900);
+    }, 1400);
     return () => {
       cancelled = true;
       clearTimeout(timer);
@@ -842,16 +1011,28 @@ function ComposeScreen() {
     }
   };
 
+  // الميكروفون: يسجّل صوتك (اضغطي للبدء، واضغطي ثانية للإيقاف)
   const handleMicClick = () => {
-    if (recording) {
-      window.speechSynthesis.cancel();
-      setRecording(false);
-    } else {
-      speak(text || "هلا، أنا أولي، جاهز أحچي رسالتك");
+    if (listening) {
+      stopVoice();
+      return;
     }
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    setRecording(false);
+    startVoice();
   };
 
   const handleSend = () => {
+    if (voice) {
+      playVoice(() => {
+        setSent(true);
+        setText("");
+        setAgent(null);
+        clearVoice();
+        setTimeout(() => setSent(false), 1600);
+      });
+      return;
+    }
     if (!text.trim()) return;
     speak(text, () => {
       setSent(true);
@@ -870,14 +1051,20 @@ function ComposeScreen() {
       </div>
 
       <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14, padding: 20, background: `${style.hue}26`, transition: "background 0.6s ease" }}>
-        <SpiritFace size={92} mood={mood} speaking={recording} />
+        <SpiritFace size={92} mood={mood} speaking={recording || playing} />
         <div style={{ fontFamily: "Nunito, sans-serif", fontSize: 12, color: TOKENS.inkSoft }}>
-          {sent ? t.sent : copied ? t.copied : recording ? t.speaking : t.caption}
+          {sent ? t.sent : copied ? t.copied : saved ? t.saved : listening ? t.listening : recording ? t.speaking : t.caption}
         </div>
 
         {agentError && (
           <div style={{ fontFamily: "Nunito, sans-serif", fontSize: 10.5, color: TOKENS.emberDeep, textAlign: "center", maxWidth: 240, direction: "rtl" }}>
             {t.error}
+          </div>
+        )}
+
+        {micError && (
+          <div style={{ fontFamily: "Nunito, sans-serif", fontSize: 10.5, color: TOKENS.emberDeep, textAlign: "center", maxWidth: 240, direction: dir }}>
+            {t.micError}
           </div>
         )}
 
@@ -914,6 +1101,32 @@ function ComposeScreen() {
       </div>
 
       <div style={{ padding: "10px 14px 16px", background: TOKENS.card, borderTop: `1px solid ${TOKENS.parchmentDeep}` }}>
+        {voice && !listening && (
+          <div style={{ display: "flex", alignItems: "center", gap: 10, background: TOKENS.parchment, borderRadius: 20, padding: "6px 10px", marginBottom: 8, direction: dir }}>
+            <button
+              onClick={playing ? stopPlay : () => playVoice()}
+              title={t.play}
+              aria-label={t.play}
+              style={{ width: 30, height: 30, borderRadius: "50%", border: "none", background: playing ? TOKENS.emberDeep : TOKENS.leaf, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0, padding: 0 }}
+            >
+              {playing ? <Pause size={13} color="#fff" /> : <Play size={13} color="#fff" />}
+            </button>
+            <div style={{ flex: 1, display: "flex", alignItems: "center", gap: 2, height: 22, direction: "ltr" }}>
+              {[6, 12, 8, 16, 10, 18, 7, 14, 20, 9, 15, 11, 19, 8, 13, 17, 6, 12, 10, 16].map((h, i) => (
+                <span key={i} style={{ width: 3, height: h, borderRadius: 2, background: playing ? TOKENS.emberDeep : TOKENS.inkSoft, opacity: playing ? 1 : 0.45, transition: "opacity 0.3s" }} />
+              ))}
+            </div>
+            <span style={{ fontFamily: "Nunito, sans-serif", fontWeight: 800, fontSize: 10.5, color: TOKENS.inkSoft }}>{t.voiceMsg}</span>
+            <button
+              onClick={clearVoice}
+              title={t.del}
+              aria-label={t.del}
+              style={{ width: 22, height: 22, borderRadius: "50%", border: "none", background: "transparent", color: TOKENS.inkSoft, fontSize: 13, cursor: "pointer", padding: 0, lineHeight: 1 }}
+            >
+              ✕
+            </button>
+          </div>
+        )}
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <div style={{ position: "relative", flex: 1, direction: dir }}>
             <input
@@ -987,17 +1200,19 @@ function ComposeScreen() {
           </div>
           <button
             onClick={handleMicClick}
+            title={t.micTitle}
+            aria-label={t.micTitle}
             style={{
               width: 38,
               height: 38,
               borderRadius: "50%",
               border: "none",
-              background: recording ? TOKENS.emberDeep : TOKENS.sky,
+              background: listening ? TOKENS.emberDeep : TOKENS.sky,
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
               cursor: "pointer",
-              boxShadow: recording ? `0 0 0 6px ${TOKENS.ember}33` : "none",
+              boxShadow: listening ? `0 0 0 6px ${TOKENS.ember}55` : "none",
               transition: "box-shadow 0.3s ease",
               flexShrink: 0,
             }}
@@ -1017,7 +1232,7 @@ function ComposeScreen() {
               justifyContent: "center",
               cursor: "pointer",
               flexShrink: 0,
-              opacity: text.trim() ? 1 : 0.5,
+              opacity: text.trim() || voice ? 1 : 0.5,
             }}
           >
             <Send size={15} color="#fff" />
@@ -1035,9 +1250,9 @@ function ComposeScreen() {
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              cursor: text.trim() ? "pointer" : "default",
+              cursor: text.trim() || voice ? "pointer" : "default",
               flexShrink: 0,
-              opacity: text.trim() ? 1 : 0.5,
+              opacity: text.trim() || voice ? 1 : 0.5,
             }}
           >
             <Share2 size={15} color="#fff" />
