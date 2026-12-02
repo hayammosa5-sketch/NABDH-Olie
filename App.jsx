@@ -791,6 +791,7 @@ function ComposeScreen() {
   const recogRef = useRef(null);
   const recogOnRef = useRef(false);
   const audioRef = useRef(null);
+  const discardVoiceRef = useRef(false);
 
   const stopPlay = () => {
     if (audioRef.current) {
@@ -828,28 +829,52 @@ function ComposeScreen() {
     rec.continuous = true;
     rec.interimResults = true;
     rec.lang = lang === "en" ? "en-US" : lang === "ku" ? "ckb-IQ" : "ar-IQ";
+    // finalText: كل ما ثبّته المتصفح من كلامك عبر كل جلسات الاستماع
+    // lastInterim: الكلام المؤقت الذي لم يُثبَّت بعد (كان يضيع عندما تنتهي الجلسة فتختفي الجملة)
     let finalText = "";
+    let lastInterim = "";
     rec.onresult = (ev) => {
+      if (!recogOnRef.current) return;
       let interim = "";
       for (let i = ev.resultIndex; i < ev.results.length; i++) {
         const r = ev.results[i];
         if (r.isFinal) finalText += r[0].transcript + " ";
         else interim += r[0].transcript;
       }
-      setText((finalText + interim).trim());
-      setAgent(null);
+      lastInterim = interim;
+      const combined = (finalText + interim).trim();
+      // لا نمسح النص الظاهر بنتيجة فارغة
+      if (combined) {
+        setText(combined);
+        setAgent(null);
+      }
     };
     rec.onerror = (e) => {
+      if (!e) return;
       // الكوردية غير مدعومة في بعض المتصفحات: نرجع إلى العربية العراقية
-      if (e && e.error === "language-not-supported" && rec.lang !== "ar-IQ") {
+      if (e.error === "language-not-supported" && rec.lang !== "ar-IQ") {
         rec.lang = "ar-IQ";
         try { rec.start(); } catch (err) {}
       }
+      // إذا مُنع الميكروفون أو الخدمة لا نعيد المحاولة بلا نهاية
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+        recogOnRef.current = false;
+      }
     };
     rec.onend = () => {
+      // ما لم يُثبَّت من الكلام قبل انتهاء الجلسة نحفظه بدل أن يضيع
+      if (lastInterim.trim()) {
+        finalText += lastInterim.trim() + " ";
+        lastInterim = "";
+        setText(finalText.trim());
+      }
       // كروم يوقف الاستماع عند الصمت، فنعيد تشغيله ما دام التسجيل مستمراً
       if (recogOnRef.current) {
-        try { rec.start(); } catch (err) {}
+        setTimeout(() => {
+          if (recogOnRef.current) {
+            try { rec.start(); } catch (err) {}
+          }
+        }, 200);
       }
     };
     recogOnRef.current = true;
@@ -860,6 +885,7 @@ function ComposeScreen() {
   const startVoice = async () => {
     setMicError(false);
     clearVoice();
+    discardVoiceRef.current = false;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const mime = pickMime();
@@ -869,6 +895,10 @@ function ComposeScreen() {
         if (e.data && e.data.size) chunksRef.current.push(e.data);
       };
       mr.onstop = () => {
+        if (discardVoiceRef.current) {
+          stream.getTracks().forEach((tr) => tr.stop());
+          return;
+        }
         const type = mr.mimeType || mime || "audio/webm";
         const blob = new Blob(chunksRef.current, { type });
         setVoice({ blob, url: URL.createObjectURL(blob), type });
@@ -1209,7 +1239,12 @@ function ComposeScreen() {
             <input
               value={text}
               onChange={(e) => {
-                // إذا عدتِ للكتابة أثناء النطق نوقفه لتبدأ من جديد
+                // إذا بدأتِ الكتابة والميكروفون يعمل: نوقف الاستماع حتى لا يمسح التعرّفُ الصوتي ما كتبتِه
+                if (listening) {
+                  discardVoiceRef.current = true;
+                  stopVoice();
+                }
+                // وإذا عدتِ للكتابة أثناء النطق نوقفه لتبدأ من جديد
                 if ("speechSynthesis" in window) window.speechSynthesis.cancel();
                 setRecording(false);
                 setText(e.target.value);
