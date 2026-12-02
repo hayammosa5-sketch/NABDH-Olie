@@ -200,6 +200,39 @@ function detectLang(text) {
   return "ar";
 }
 
+/*
+  ===== إصلاحات الجوال (جديد) =====
+  useIsMobile: يكشف الجوال.
+     (استُخدم هنا فقط لتكبير خط خانة الكتابة على الجوال حتى لا يكبّر آيفون الصفحة.)
+*/
+function useIsMobile() {
+  const get = () => typeof window !== "undefined" && window.innerWidth <= 520;
+  const [mobile, setMobile] = useState(get);
+  useEffect(() => {
+    const on = () => setMobile(get());
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
+  return mobile;
+}
+
+/*
+  ===== إصلاح الصوت (جديد) =====
+  اختيار الصوت حسب لغة الرسالة نفسها: إنجليزي -> صوت إنجليزي، عربي -> صوت عربي،
+  كوردي -> صوت كوردي إن وُجد وإلا العربي. (سابقاً كان يُستخدم الصوت العربي لكل شيء
+  فتُقرأ الإنجليزية بصوت عربي وتصير غير مفهومة.)
+*/
+function pickVoice(langCode) {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
+  const voices = window.speechSynthesis.getVoices() || [];
+  const wanted = langCode === "en" ? ["en"] : langCode === "ku" ? ["ckb", "ku", "ar"] : ["ar"];
+  for (const p of wanted) {
+    const v = voices.find((x) => x.lang && x.lang.toLowerCase().replace("_", "-").startsWith(p));
+    if (v) return v;
+  }
+  return null;
+}
+
 function useLipSync(active) {
   const [mouth, setMouth] = useState(0.3);
   useEffect(() => {
@@ -725,6 +758,8 @@ function pickMime() {
 }
 
 function ComposeScreen() {
+  const isMobile = useIsMobile();
+
   const [recording, setRecording] = useState(false);
   const [text, setText] = useState("");
   const [sent, setSent] = useState(false);
@@ -858,10 +893,11 @@ function ComposeScreen() {
 
   // مشاركة الرسالة خارج التطبيق (واتساب، تيليغرام...) مع توقيع «من نبض»
   const handleShare = async () => {
-    if (voice) {
+    // إن وُجد نص (ما كتبته أو ما حُوّل من صوتك) نشارك النص؛ وإلا نشارك التسجيل الصوتي نفسه
+    if (voice && !text.trim()) {
       const ext = voice.type.includes("mp4") ? "m4a" : voice.type.includes("ogg") ? "ogg" : "webm";
       const file = new File([voice.blob], `nabd-voice.${ext}`, { type: voice.type.split(";")[0] });
-      const caption = text.trim() ? `${text.trim()}\n\n— ${t.fromNabd}` : t.fromNabd;
+      const caption = t.fromNabd;
       try {
         if (navigator.canShare && navigator.canShare({ files: [file] })) {
           await navigator.share({ files: [file], text: caption });
@@ -976,15 +1012,17 @@ function ComposeScreen() {
     const doSpeak = () => {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(message);
-      const voices = window.speechSynthesis.getVoices();
-      const arabicVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith("ar"));
-      if (arabicVoice) {
-        utterance.voice = arabicVoice;
-        utterance.lang = arabicVoice.lang;
+      // الصوت يُختار حسب لغة الرسالة نفسها (إنجليزي/عربي/كوردي)
+      const code = detectLang(message) || "ar";
+      const chosen = pickVoice(code);
+      if (chosen) {
+        utterance.voice = chosen;
+        utterance.lang = chosen.lang;
       } else {
-        utterance.lang = "en-US";
+        utterance.lang = code === "en" ? "en-US" : "ar-SA";
       }
       utterance.rate = 1;
+      utterance.volume = 1;
       utterance.onstart = () => {
         clearTimeout(stopVisual);
         setRecording(true);
@@ -1002,13 +1040,31 @@ function ComposeScreen() {
 
     const voices = window.speechSynthesis.getVoices();
     if (voices.length === 0) {
-      window.speechSynthesis.onvoiceschanged = () => {
+      // بعض الأجهزة لا تحمّل قائمة الأصوات فوراً: ننتظر قليلاً ثم نحاول في كل الأحوال
+      let started = false;
+      const run = () => {
+        if (started) return;
+        started = true;
         window.speechSynthesis.onvoiceschanged = null;
         doSpeak();
       };
+      window.speechSynthesis.onvoiceschanged = run;
+      setTimeout(run, 800);
     } else {
       doSpeak();
     }
+  };
+
+  // زر التشغيل ▷: الروبوت ينطق نص الرسالة بصوت واضح (بدل إعادة التسجيل الخام الذي قد يكون تشويشاً)
+  const handlePlay = () => {
+    if (playing || recording) {
+      stopPlay();
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      setRecording(false);
+      return;
+    }
+    if (text.trim()) speak(text);
+    else playVoice();
   };
 
   // الميكروفون: يسجّل صوتك (اضغطي للبدء، واضغطي ثانية للإيقاف)
@@ -1024,13 +1080,15 @@ function ComposeScreen() {
 
   const handleSend = () => {
     if (voice) {
-      playVoice(() => {
+      const finish = () => {
         setSent(true);
         setText("");
         setAgent(null);
         clearVoice();
         setTimeout(() => setSent(false), 1600);
-      });
+      };
+      if (text.trim()) speak(text, finish);
+      else playVoice(finish);
       return;
     }
     if (!text.trim()) return;
@@ -1042,6 +1100,8 @@ function ComposeScreen() {
     });
   };
 
+  const busy = playing || recording;
+
   return (
     <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
       <div style={{ padding: "14px 16px 6px", background: TOKENS.card, borderBottom: `1px solid ${TOKENS.parchmentDeep}` }}>
@@ -1050,7 +1110,7 @@ function ComposeScreen() {
         </div>
       </div>
 
-      <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14, padding: 20, background: `${style.hue}26`, transition: "background 0.6s ease" }}>
+      <div style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14, padding: 20, background: `${style.hue}26`, transition: "background 0.6s ease" }}>
         <SpiritFace size={92} mood={mood} speaking={recording || playing} />
         <div style={{ fontFamily: "Nunito, sans-serif", fontSize: 12, color: TOKENS.inkSoft }}>
           {sent ? t.sent : copied ? t.copied : saved ? t.saved : listening ? t.listening : recording ? t.speaking : t.caption}
@@ -1104,16 +1164,16 @@ function ComposeScreen() {
         {voice && !listening && (
           <div style={{ display: "flex", alignItems: "center", gap: 10, background: TOKENS.parchment, borderRadius: 20, padding: "6px 10px", marginBottom: 8, direction: dir }}>
             <button
-              onClick={playing ? stopPlay : () => playVoice()}
+              onClick={handlePlay}
               title={t.play}
               aria-label={t.play}
-              style={{ width: 30, height: 30, borderRadius: "50%", border: "none", background: playing ? TOKENS.emberDeep : TOKENS.leaf, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0, padding: 0 }}
+              style={{ width: 30, height: 30, borderRadius: "50%", border: "none", background: busy ? TOKENS.emberDeep : TOKENS.leaf, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0, padding: 0 }}
             >
-              {playing ? <Pause size={13} color="#fff" /> : <Play size={13} color="#fff" />}
+              {busy ? <Pause size={13} color="#fff" /> : <Play size={13} color="#fff" />}
             </button>
             <div style={{ flex: 1, display: "flex", alignItems: "center", gap: 2, height: 22, direction: "ltr" }}>
               {[6, 12, 8, 16, 10, 18, 7, 14, 20, 9, 15, 11, 19, 8, 13, 17, 6, 12, 10, 16].map((h, i) => (
-                <span key={i} style={{ width: 3, height: h, borderRadius: 2, background: playing ? TOKENS.emberDeep : TOKENS.inkSoft, opacity: playing ? 1 : 0.45, transition: "opacity 0.3s" }} />
+                <span key={i} style={{ width: 3, height: h, borderRadius: 2, background: busy ? TOKENS.emberDeep : TOKENS.inkSoft, opacity: busy ? 1 : 0.45, transition: "opacity 0.3s" }} />
               ))}
             </div>
             <span style={{ fontFamily: "Nunito, sans-serif", fontWeight: 800, fontSize: 10.5, color: TOKENS.inkSoft }}>{t.voiceMsg}</span>
@@ -1144,7 +1204,8 @@ function ComposeScreen() {
                 padding: "9px 14px",
                 paddingInlineEnd: 44,
                 fontFamily: "Nunito, sans-serif",
-                fontSize: 12,
+                // 16px على الجوال: أقل من ذلك يجعل آيفون يكبّر الصفحة عند الكتابة فيختفي جزء منها
+                fontSize: isMobile ? 16 : 12,
                 outline: "none",
                 background: TOKENS.parchment,
                 color: TOKENS.ink,
@@ -1424,26 +1485,10 @@ function Toggle({ on, onChange, hue }) {
   );
 }
 
-export default function NabdhApp() {
-  const [tab, setTab] = useState("chat");
-  const screenLabel = { chat: "Chat", compose: "Compose", alerts: "Alerts" }[tab];
-
-  return (
-    <div
-      style={{
-        minHeight: "100%",
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 18,
-        padding: 24,
-        background: `radial-gradient(circle at 20% 10%, ${TOKENS.lavender}22, transparent 55%), radial-gradient(circle at 80% 90%, ${TOKENS.sky}22, transparent 55%), ${TOKENS.parchmentDeep}`,
-        fontFamily: "Nunito, sans-serif",
-      }}
-    >
-      <style>{`
+const GLOBAL_CSS = `
         @import url('${FONT_IMPORT_URL}');
+        html, body { scrollbar-width: none; -ms-overflow-style: none; }
+        html::-webkit-scrollbar, body::-webkit-scrollbar { display: none; width: 0; height: 0; }
         @keyframes auraPulse {
           0%, 100% { opacity: 0.6; transform: scale(1); }
           50% { opacity: 1; transform: scale(1.08); }
@@ -1480,7 +1525,35 @@ export default function NabdhApp() {
           0%, 100% { transform: rotate(-7deg); }
           50% { transform: rotate(-11deg); }
         }
-      `}</style>
+      `;
+
+export default function NabdhApp() {
+  const [tab, setTab] = useState("chat");
+  const screenLabel = { chat: "Chat", compose: "Compose", alerts: "Alerts" }[tab];
+
+  const screens = (
+    <>
+      {tab === "chat" && <ChatScreen />}
+      {tab === "compose" && <ComposeScreen />}
+      {tab === "alerts" && <AlertsScreen />}
+    </>
+  );
+
+  return (
+    <div
+      style={{
+        minHeight: "100%",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 18,
+        padding: 24,
+        background: `radial-gradient(circle at 20% 10%, ${TOKENS.lavender}22, transparent 55%), radial-gradient(circle at 80% 90%, ${TOKENS.sky}22, transparent 55%), ${TOKENS.parchmentDeep}`,
+        fontFamily: "Nunito, sans-serif",
+      }}
+    >
+      <style>{GLOBAL_CSS}</style>
 
       <div style={{ textAlign: "center" }}>
         <div style={{ fontFamily: "Baloo 2, sans-serif", fontWeight: 700, fontSize: 22, color: TOKENS.ink }}>
@@ -1492,9 +1565,7 @@ export default function NabdhApp() {
       </div>
 
       <PhoneChrome statusLabel={screenLabel}>
-        {tab === "chat" && <ChatScreen />}
-        {tab === "compose" && <ComposeScreen />}
-        {tab === "alerts" && <AlertsScreen />}
+        {screens}
         <TabBar active={tab} setActive={setTab} />
       </PhoneChrome>
     </div>
