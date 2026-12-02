@@ -1067,6 +1067,23 @@ function ComposeScreen() {
     else playVoice();
   };
 
+  // ينطق الروبوت الرسالة تلقائياً عندما تنتهي الكتابة (توقف قصير بعد آخر حرف)،
+  // أو بعد أن توقفي تسجيل صوتك، ودون الحاجة إلى ضغط أي زر. ولا يكرر النطق لنفس النص.
+  const lastSpokenRef = useRef("");
+  useEffect(() => {
+    const msg = text.trim();
+    if (!msg) {
+      lastSpokenRef.current = "";
+      return;
+    }
+    if (listening || msg.length < 2 || msg === lastSpokenRef.current) return;
+    const timer = setTimeout(() => {
+      lastSpokenRef.current = msg;
+      speak(msg);
+    }, 1600);
+    return () => clearTimeout(timer);
+  }, [text, listening]);
+
   // الميكروفون: يسجّل صوتك (اضغطي للبدء، واضغطي ثانية للإيقاف)
   const handleMicClick = () => {
     if (listening) {
@@ -1192,8 +1209,19 @@ function ComposeScreen() {
             <input
               value={text}
               onChange={(e) => {
+                // إذا عدتِ للكتابة أثناء النطق نوقفه لتبدأ من جديد
+                if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+                setRecording(false);
                 setText(e.target.value);
                 setAgent(null);
+              }}
+              onKeyDown={(e) => {
+                // زر Enter/Go: ينطق فوراً (وهو أضمن على آيفون لأنه ضغطة مباشرة)
+                if (e.key === "Enter" && text.trim()) {
+                  e.preventDefault();
+                  lastSpokenRef.current = text.trim();
+                  speak(text.trim());
+                }
               }}
               placeholder={t.placeholder}
               style={{
