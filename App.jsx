@@ -136,6 +136,7 @@ const STRINGS = {
     micError: "تعذّر استخدام الميكروفون، اسمحي للمتصفح بالوصول إليه",
     play: "تشغيل",
     del: "حذف",
+    noVoice: "لا يوجد صوت للقراءة الآن على هذا المتصفح. جرّبي Chrome أو المسي الشاشة وحاولي مرة أخرى",
   },
   ku: {
     title: "نامەی نوێ",
@@ -159,6 +160,7 @@ const STRINGS = {
     micError: "نەتوانرا مایکرۆفۆن بەکاربهێنرێت، ڕێگە بە وێبگەڕ بدە",
     play: "لێدان",
     del: "سڕینەوە",
+    noVoice: "ئێستا دەنگی خوێندنەوە لەم وێبگەڕەدا بەردەست نییە. Chrome تاقی بکەرەوە یان شاشەکە دەست لێبدە و دووبارە هەوڵ بدەوە",
   },
   en: {
     title: "New message",
@@ -182,6 +184,7 @@ const STRINGS = {
     micError: "Could not use the microphone, please allow access",
     play: "Play",
     del: "Delete",
+    noVoice: "No voice is available in this browser right now. Try Chrome, or tap the screen and try again",
   },
 };
 
@@ -201,7 +204,7 @@ function detectLang(text) {
 }
 
 /*
-  ===== إصلاحات الجوال (جديد) =====
+  ===== إصلاحات الجوال =====
   useIsMobile: يكشف الجوال.
      (استُخدم هنا فقط لتكبير خط خانة الكتابة على الجوال حتى لا يكبّر آيفون الصفحة.)
 */
@@ -217,7 +220,7 @@ function useIsMobile() {
 }
 
 /*
-  ===== إصلاح الصوت (جديد) =====
+  ===== إصلاح الصوت =====
   اختيار الصوت حسب لغة الرسالة نفسها: إنجليزي -> صوت إنجليزي، عربي -> صوت عربي،
   كوردي -> صوت كوردي إن وُجد وإلا العربي. (سابقاً كان يُستخدم الصوت العربي لكل شيء
   فتُقرأ الإنجليزية بصوت عربي وتصير غير مفهومة.)
@@ -231,6 +234,104 @@ function pickVoice(langCode) {
     if (v) return v;
   }
   return null;
+}
+
+/*
+  ===== نطق مشترك بين Chat وCompose (جديد) =====
+  - ننتظر قليلاً بعد cancel() قبل speak(): كروم على أندرويد يُسقط الكلام أحياناً إذا جاء مباشرة بعده.
+  - ننتظر تحميل قائمة الأصوات (تكون فارغة في أول ثوانٍ بعد فتح الصفحة، كما عند مسح QR).
+  - إذا لم يبدأ الصوت خلال ثانيتين أو حدث خطأ، نعيد المحاولة مرة واحدة، ثم نبلّغ onFail.
+  - الرموز التعبيرية تُحذف من النص المنطوق حتى لا تُقرأ بأسمائها.
+  يعيد false فقط إذا كان المتصفح لا يدعم النطق أصلاً.
+*/
+let speakSeq = 0;
+
+function stopSpeaking() {
+  speakSeq++;
+  if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    try { window.speechSynthesis.cancel(); } catch (e) {}
+  }
+}
+
+function speakText(message, handlers) {
+  const h = handlers || {};
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return false;
+  const clean = (message || "")
+    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F\u200D]/gu, "")
+    .trim();
+  if (!clean) {
+    if (h.onEnd) h.onEnd();
+    return true;
+  }
+  const synth = window.speechSynthesis;
+  const mySeq = ++speakSeq;
+
+  const attempt = (n) => {
+    if (mySeq !== speakSeq) return;
+    try { synth.cancel(); } catch (e) {}
+    setTimeout(() => {
+      if (mySeq !== speakSeq) return;
+
+      const go = () => {
+        if (mySeq !== speakSeq) return;
+        const u = new SpeechSynthesisUtterance(clean);
+        const code = detectLang(clean) || "ar";
+        const chosen = pickVoice(code);
+        if (chosen) {
+          u.voice = chosen;
+          u.lang = chosen.lang;
+        } else {
+          u.lang = code === "en" ? "en-US" : "ar-SA";
+        }
+        u.rate = 1;
+        u.volume = 1;
+
+        let started = false;
+        let retried = false;
+        const retry = () => {
+          if (started || retried || mySeq !== speakSeq) return;
+          retried = true;
+          if (n < 1) attempt(n + 1);
+          else if (h.onFail) h.onFail();
+        };
+
+        u.onstart = () => {
+          started = true;
+          if (mySeq === speakSeq && h.onStart) h.onStart();
+        };
+        u.onend = () => {
+          if (mySeq === speakSeq && h.onEnd) h.onEnd();
+        };
+        u.onerror = (e) => {
+          // interrupted/canceled تعني أننا نحن أوقفناه عمداً
+          if (e && (e.error === "interrupted" || e.error === "canceled")) return;
+          console.error("Speech error:", e);
+          retry();
+        };
+
+        try { synth.resume(); } catch (e) {}
+        synth.speak(u);
+        setTimeout(retry, 2000);
+      };
+
+      if ((synth.getVoices() || []).length === 0) {
+        let ran = false;
+        const run = () => {
+          if (ran) return;
+          ran = true;
+          synth.onvoiceschanged = null;
+          go();
+        };
+        synth.onvoiceschanged = run;
+        setTimeout(run, 800);
+      } else {
+        go();
+      }
+    }, 120);
+  };
+
+  attempt(0);
+  return true;
 }
 
 function useLipSync(active) {
@@ -580,13 +681,60 @@ const MESSAGES = [
   { id: 4, from: "them", name: "أولي", text: "بصراحة اليوم كان صعب شوي، تعبت نفسياً" },
 ];
 
-function ChatScreen() {
-  const [playingId, setPlayingId] = useState(3);
+// ذاكرة مؤقتة لنتائج قراءة المزاج حتى لا نكرّر الطلب نفسه ونستهلك الحصة المجانية
+const AI_MOOD_CACHE = {};
 
-  // مزاج كل رسالة واردة يقرأه وكيل الذكاء الاصطناعي من المعنى (بلا كلمات مفتاحية)
+function ChatScreen() {
+  // لا شخصية "تتكلم" عند الفتح: الصوت يبدأ فقط عندما تلمس المستخدمة الشخصية
+  const [playingId, setPlayingId] = useState(null);
+  const [noVoice, setNoVoice] = useState(false);
+  const timerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      clearTimeout(timerRef.current);
+      stopSpeaking();
+    };
+  }, []);
+
+  const stopChar = (id) => setPlayingId((cur) => (cur === id ? null : cur));
+
+  // لمس الشخصية: ينطق الرسالة فعلاً (سابقاً كان يحرّك الفم فقط بلا صوت)
+  const handleTap = (m) => {
+    clearTimeout(timerRef.current);
+    if (playingId === m.id) {
+      stopSpeaking();
+      setPlayingId(null);
+      return;
+    }
+    stopSpeaking();
+    setNoVoice(false);
+    setPlayingId(m.id);
+    const est = Math.min(9000, Math.max(2200, m.text.length * 110));
+    timerRef.current = setTimeout(() => stopChar(m.id), est);
+    const ok = speakText(m.text, {
+      onStart: () => {
+        clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => stopChar(m.id), 20000);
+      },
+      onEnd: () => {
+        clearTimeout(timerRef.current);
+        stopChar(m.id);
+      },
+      onFail: () => setNoVoice(true),
+    });
+    if (!ok) setNoVoice(true);
+  };
+
+  // مزاج كل رسالة واردة: الكلمات الواضحة تكفي، ولا نستهلك حصة الوكيل إلا إذا لم نجد كلمة مزاج
   const [moods, setMoods] = useState({});
   useEffect(() => {
     MESSAGES.filter((m) => m.from === "them").forEach(async (m) => {
+      if (detectMood(m.text) !== "calm") return;
+      if (AI_MOOD_CACHE[m.text]) {
+        setMoods((prev) => ({ ...prev, [m.id]: AI_MOOD_CACHE[m.text] }));
+        return;
+      }
       try {
         const r = await fetch("/api/agent", {
           method: "POST",
@@ -595,6 +743,7 @@ function ChatScreen() {
         });
         if (!r.ok) return;
         const d = await r.json();
+        AI_MOOD_CACHE[m.text] = d.mood;
         setMoods((prev) => ({ ...prev, [m.id]: d.mood }));
       } catch (e) {
         // إذا تعذّر الاتصال نبقى على الكشف البسيط
@@ -666,7 +815,7 @@ function ChatScreen() {
           return (
             <div
               key={m.id}
-              onClick={() => setPlayingId(isPlaying ? null : m.id)}
+              onClick={() => handleTap(m)}
               style={{
                 display: "flex",
                 flexDirection: "column",
@@ -737,18 +886,18 @@ function ChatScreen() {
           gap: 3,
           fontFamily: "Nunito, sans-serif",
           fontSize: 10,
-          color: TOKENS.inkSoft,
+          color: noVoice ? TOKENS.emberDeep : TOKENS.inkSoft,
           justifyContent: "center",
+          textAlign: "center",
+          direction: noVoice ? "rtl" : "ltr",
         }}
       >
-        <Sparkles size={11} /> tap a character to hear it speak — no bubbles, just voice
+        <Sparkles size={11} />{" "}
+        {noVoice ? STRINGS.ar.noVoice : "tap a character to hear it speak — no bubbles, just voice"}
       </div>
     </div>
   );
 }
-
-// ذاكرة مؤقتة لنتائج قراءة المزاح حتى لا نكرّر الطلب نفسه ونستهلك الحصة المجانية
-const AI_MOOD_CACHE = {};
 
 // أفضل صيغة تسجيل يدعمها المتصفح (آيفون: mp4، كروم: webm)
 function pickMime() {
@@ -763,6 +912,7 @@ function ComposeScreen() {
   const [recording, setRecording] = useState(false);
   const [text, setText] = useState("");
   const [sent, setSent] = useState(false);
+  const [noVoice, setNoVoice] = useState(false);
 
   // ---- وكيل نبض ----
   const [agent, setAgent] = useState(null); // اقتراح الصياغة الأدفأ (بعد الضغط على الزر)
@@ -780,6 +930,11 @@ function ComposeScreen() {
   const dir = lang === "en" ? "ltr" : "rtl";
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
+
+  // عند مغادرة هذا التبويب نوقف أي نطق جارٍ
+  useEffect(() => {
+    return () => stopSpeaking();
+  }, []);
 
   // ---- الرسالة الصوتية: تسجيل صوتك + تحويل الكلام إلى نص ليفهم الروبوت المزاج ----
   const [listening, setListening] = useState(false);
@@ -809,7 +964,7 @@ function ComposeScreen() {
 
   const playVoice = (onDone) => {
     if (!voice) return;
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    stopSpeaking();
     stopPlay();
     const a = new Audio(voice.url);
     audioRef.current = a;
@@ -1024,64 +1179,37 @@ function ComposeScreen() {
   const speak = (message, onDone) => {
     if (!message || !message.trim()) return;
 
+    setNoVoice(false);
+
     // Play the visual lip-sync immediately so the character always reacts,
     // even on browsers/devices where audio playback silently fails.
     setRecording(true);
     const estimatedMs = Math.min(6000, Math.max(1400, message.length * 70));
     const stopVisual = setTimeout(() => setRecording(false), estimatedMs);
 
-    if (!("speechSynthesis" in window)) {
-      setTimeout(() => {
-        clearTimeout(stopVisual);
-        setRecording(false);
-        if (onDone) onDone();
-      }, estimatedMs);
-      return;
-    }
-
-    const doSpeak = () => {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(message);
-      // الصوت يُختار حسب لغة الرسالة نفسها (إنجليزي/عربي/كوردي)
-      const code = detectLang(message) || "ar";
-      const chosen = pickVoice(code);
-      if (chosen) {
-        utterance.voice = chosen;
-        utterance.lang = chosen.lang;
-      } else {
-        utterance.lang = code === "en" ? "en-US" : "ar-SA";
-      }
-      utterance.rate = 1;
-      utterance.volume = 1;
-      utterance.onstart = () => {
-        clearTimeout(stopVisual);
-        setRecording(true);
-      };
-      utterance.onend = () => {
-        clearTimeout(stopVisual);
-        setRecording(false);
-        if (onDone) onDone();
-      };
-      utterance.onerror = (e) => {
-        console.error("Speech error:", e);
-      };
-      window.speechSynthesis.speak(utterance);
+    const finish = () => {
+      clearTimeout(stopVisual);
+      setRecording(false);
+      if (onDone) onDone();
     };
 
-    const voices = window.speechSynthesis.getVoices();
-    if (voices.length === 0) {
-      // بعض الأجهزة لا تحمّل قائمة الأصوات فوراً: ننتظر قليلاً ثم نحاول في كل الأحوال
-      let started = false;
-      const run = () => {
-        if (started) return;
-        started = true;
-        window.speechSynthesis.onvoiceschanged = null;
-        doSpeak();
-      };
-      window.speechSynthesis.onvoiceschanged = run;
-      setTimeout(run, 800);
-    } else {
-      doSpeak();
+    const ok = speakText(message, {
+      onStart: () => {
+        clearTimeout(stopVisual);
+        setRecording(true);
+      },
+      onEnd: finish,
+      // الصوت لم يبدأ حتى بعد إعادة المحاولة: نبلّغ المستخدمة بدل الصمت
+      onFail: () => {
+        setNoVoice(true);
+        setTimeout(finish, 1200);
+      },
+    });
+
+    if (!ok) {
+      // المتصفح لا يدعم النطق أصلاً
+      setNoVoice(true);
+      setTimeout(finish, estimatedMs);
     }
   };
 
@@ -1089,7 +1217,7 @@ function ComposeScreen() {
   const handlePlay = () => {
     if (playing || recording) {
       stopPlay();
-      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      stopSpeaking();
       setRecording(false);
       return;
     }
@@ -1120,7 +1248,7 @@ function ComposeScreen() {
       stopVoice();
       return;
     }
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    stopSpeaking();
     setRecording(false);
     startVoice();
   };
@@ -1162,6 +1290,12 @@ function ComposeScreen() {
         <div style={{ fontFamily: "Nunito, sans-serif", fontSize: 12, color: TOKENS.inkSoft }}>
           {sent ? t.sent : copied ? t.copied : saved ? t.saved : listening ? t.listening : recording ? t.speaking : t.caption}
         </div>
+
+        {noVoice && (
+          <div style={{ fontFamily: "Nunito, sans-serif", fontSize: 10.5, color: TOKENS.emberDeep, textAlign: "center", maxWidth: 240, direction: dir }}>
+            {t.noVoice}
+          </div>
+        )}
 
         {agentError && (
           <div style={{ fontFamily: "Nunito, sans-serif", fontSize: 10.5, color: TOKENS.emberDeep, textAlign: "center", maxWidth: 240, direction: "rtl" }}>
@@ -1245,7 +1379,7 @@ function ComposeScreen() {
                   stopVoice();
                 }
                 // وإذا عدتِ للكتابة أثناء النطق نوقفه لتبدأ من جديد
-                if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+                stopSpeaking();
                 setRecording(false);
                 setText(e.target.value);
                 setAgent(null);
@@ -1593,6 +1727,27 @@ const GLOBAL_CSS = `
 export default function NabdhApp() {
   const [tab, setTab] = useState("chat");
   const screenLabel = { chat: "Chat", compose: "Compose", alerts: "Alerts" }[tab];
+
+  // أول لمسة أو ضغطة مفتاح في الصفحة: "نفتح" الصوت في المتصفح (آيفون وبعض المتصفحات تمنع الكلام قبل أي تفاعل)
+  useEffect(() => {
+    const unlock = () => {
+      try {
+        if ("speechSynthesis" in window) {
+          const u = new SpeechSynthesisUtterance(" ");
+          u.volume = 0;
+          window.speechSynthesis.speak(u);
+        }
+      } catch (e) {}
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+    window.addEventListener("pointerdown", unlock);
+    window.addEventListener("keydown", unlock);
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+  }, []);
 
   const screens = (
     <>
